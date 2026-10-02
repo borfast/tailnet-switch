@@ -5,18 +5,87 @@ use std::thread::sleep;
 
 use tailnet_switch::backoff::Backoff;
 use tailnet_switch::config;
+use tailnet_switch::init;
 use tailnet_switch::ntfy::{self, End, Since};
 use tailnet_switch::switcher::Switcher;
 
+const USAGE: &str = "usage: tailnet-switch [init]\n\n  (no command)  run the daemon\n  init          ask for the settings and write a new config file";
+
 fn main() {
-    let path = match config::default_path() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => daemon(),
+        ["init"] => init(),
+        ["-h" | "--help"] => println!("{USAGE}"),
+        _ => {
+            eprintln!("{USAGE}");
+            exit(2);
+        }
+    }
+}
+
+fn config_path() -> std::path::PathBuf {
+    match config::default_path() {
         Some(path) => path,
         None => {
             eprintln!("tailnet-switch: cannot find config path: $HOME is not set");
             stop();
         }
-    };
+    }
+}
 
+fn init() {
+    let path = config_path();
+    if path.exists() {
+        eprintln!(
+            "tailnet-switch: {} already exists. Remove it first to make a new one.",
+            path.display()
+        );
+        exit(1);
+    }
+    let profiles = Switcher::new("tailscale").list().unwrap_or_else(|e| {
+        eprintln!("tailnet-switch: could not list Tailscale profiles: {e}");
+        Vec::new()
+    });
+    let suffix = init::random_suffix().unwrap_or_else(|e| {
+        eprintln!("tailnet-switch: cannot read /dev/urandom: {e}");
+        exit(1);
+    });
+    let answers = init::ask(
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout(),
+        &profiles,
+        &suffix,
+    )
+    .unwrap_or_else(|e| {
+        eprintln!("tailnet-switch: {e}");
+        exit(1);
+    });
+    if let Err(e) = init::write_new(&path, &init::render(&answers)) {
+        eprintln!("tailnet-switch: cannot write {}: {e}", path.display());
+        exit(1);
+    }
+    if let Err(e) = config::load(&path) {
+        eprintln!(
+            "tailnet-switch: wrote {}, but it does not load: {e}",
+            path.display()
+        );
+        exit(1);
+    }
+    println!("Wrote {} (mode 600).", path.display());
+    println!(
+        "Start the service, then test with:\n  {}",
+        init::test_command(&answers)
+    );
+}
+
+fn daemon() {
+    let path = config_path();
     let cfg = match config::load(&path) {
         Ok(cfg) => cfg,
         Err(e) => {

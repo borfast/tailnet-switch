@@ -15,7 +15,7 @@
 - No async runtime. No crates beyond `ureq`, `serde`, `serde_json`, `toml`.
 - Use `ureq` 3.x. It has no idle read timeout, so each stream gets a total body limit: `timeout_recv_body` = 300 s. 2.x is not used: no release since 2024-12.
 - Config path: `$HOME/.config/tailnet-switch/config.toml`. Mode must have no group/other bits (`mode & 0o077 == 0`).
-- Config fields, unknown fields rejected: `server`, `topic`, `reply_topic`, `trigger`, `home_account` (required), `token` (optional).
+- Config fields, unknown fields rejected: `server`, `topic`, `reply_topic`, `trigger`, `home_account` (required), `reply_topic` and `token` (optional; `reply_topic` defaults to `topic`).
 - Stream URL: `<server>/<topic>/json`, header `Authorization: Bearer <token>` only when `token` is set. Reply: POST body to `<server>/<reply_topic>`, same header rule.
 - Reply texts, exact: `switched to home`, `already on home`, `failed: <reason>`.
 - Backoff: 1 s, doubles, cap 60 s, reset to 1 s after any received line.
@@ -205,3 +205,24 @@ WantedBy=default.target
 - [ ] **Step 3: Write `README.md`:** what it does; config example from the spec with `chmod 600`; `token` is optional; with login, the token needs read on `topic` and write on `reply_topic` (show the `ntfy user add` / `ntfy access` / `ntfy token add` commands); without login, leave it out and use a long random topic name; `sudo tailscale set --operator=$USER` on each profile; install steps: `cargo build --release`, `install -Dm755 target/release/tailnet-switch ~/.local/bin/tailnet-switch`, `install -Dm644 contrib/tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service`, `systemctl --user daemon-reload`, `systemctl --user enable --now tailnet-switch`, `loginctl enable-linger $USER`; how to test: `curl -H "Authorization: Bearer <token>" -d "switch home" <server>/<topic>`; logs: `journalctl --user -u tailnet-switch -f`.
 - [ ] **Step 4: Verify.** Run `cargo test` (all pass), `cargo clippy -- -D warnings` (no warnings), `cargo build --release`. Run the release binary with no config file present: `HOME=$(mktemp -d) target/release/tailnet-switch; echo $?` → error message, `1`.
 - [ ] **Step 5: Commit** `feat: add main loop, service file and README`.
+
+---
+
+### Task 6: Init command and optional reply topic (added after Task 5)
+
+**Files:**
+- Create: `src/reply.rs`, `src/init.rs`
+- Modify: `src/config.rs`, `src/switcher.rs`, `src/ntfy.rs`, `src/main.rs`, `README.md`
+
+**Interfaces:**
+- `reply::text(&Result<Outcome, String>) -> String`, `reply::is_reply(&str) -> bool`.
+- `Config.reply_topic: Option<String>`; `Config::reply_topic(&self) -> &str` returns it or `topic`. `load` returns `Parse` if the topics match and `is_reply(trigger.trim())`.
+- `Switcher::list(&self) -> Result<Vec<Profile>, String>`; `switch_home` uses it.
+- `init::Answers { server, topic, reply_topic: Option, token: Option, trigger, home_account }`.
+- `init::ask(&mut dyn BufRead, &mut dyn Write, &[Profile], suffix: &str) -> Result<Answers, String>`, `init::render(&Answers) -> String`, `init::write_new(&Path, &str) -> io::Result<()>` (create_new, mode 600), `init::random_suffix() -> io::Result<String>`, `init::test_command(&Answers) -> String`.
+- `main`: no args → daemon; `init` → init; `-h`/`--help` → usage; else usage on stderr, exit 2.
+
+- [ ] **Step 1: Tests.** config: `reply_topic_defaults_to_topic`, `reply_topic_when_set`, `trigger_like_reply_on_shared_topic_fails`, `trigger_like_reply_on_own_reply_topic_is_fine`. listen: `shared_topic_replies_on_topic` (POST path `/t`). init: defaults, all answers, reply topic equal to topic left out, bad URL asks again, bad profile number asks again, trigger like reply asks again, no profiles asks for account, early end of input fails, render round trip through `Config`, render leaves out unset fields, test command hides token, `write_new` mode 600 and refuses existing, random suffix is 12 hex chars.
+- [ ] **Step 2: Implement.** As in the interfaces above.
+- [ ] **Step 3: Verify.** `cargo test`, `cargo clippy --all-targets -- -D warnings`. Run `init` with a temp `HOME` and piped answers; run it again (exit 1, file unchanged); run with an unknown argument (exit 2).
+- [ ] **Step 4: Commit.**

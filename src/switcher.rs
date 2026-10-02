@@ -45,17 +45,21 @@ impl Switcher {
         Switcher { bin: bin.into() }
     }
 
-    /// Lists profiles, then switches to `home` unless it is already current.
-    pub fn switch_home(&self, home: &str) -> Result<Outcome, String> {
-        let list_out = Command::new(&self.bin)
+    /// Runs `switch --list` and parses its output.
+    pub fn list(&self) -> Result<Vec<Profile>, String> {
+        let out = Command::new(&self.bin)
             .args(["switch", "--list"])
             .output()
             .map_err(|e| e.to_string())?;
-        if !list_out.status.success() {
-            return Err(command_error(&list_out));
+        if !out.status.success() {
+            return Err(command_error(&out));
         }
-        let stdout = String::from_utf8_lossy(&list_out.stdout);
-        let profiles = parse_list(&stdout);
+        Ok(parse_list(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    /// Lists profiles, then switches to `home` unless it is already current.
+    pub fn switch_home(&self, home: &str) -> Result<Outcome, String> {
+        let profiles = self.list()?;
 
         let profile = profiles
             .iter()

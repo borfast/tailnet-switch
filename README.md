@@ -9,19 +9,35 @@ reconnects with a growing wait if the connection drops.
 
 ## Config
 
-Create `~/.config/tailnet-switch/config.toml`:
+The simple way: after you install the binary (see Install), run:
+
+```sh
+tailnet-switch init
+```
+
+It asks for each setting, shows your Tailscale profiles so you can pick
+the home one, and writes `~/.config/tailnet-switch/config.toml` with mode
+600. It does not change a file that already exists. At the end it prints
+a `curl` command to test with.
+
+To write the file by hand, create `~/.config/tailnet-switch/config.toml`:
 
 ```toml
 server = "http://192.168.1.10:8080"
 topic = "a-long-random-topic-name"
-reply_topic = "a-long-random-topic-name-reply"
+reply_topic = "a-long-random-topic-name-reply"   # optional
 token = "<token>"   # optional, see below
 trigger = "switch home"
 home_account = "you@home.example"
 ```
 
-`token` is optional. All other fields are required. Unknown fields are an
-error.
+`reply_topic` and `token` are optional. All other fields are required.
+Unknown fields are an error.
+
+Without `reply_topic`, replies go to `topic`. Then your phone sees the
+trigger and the reply on one topic. In that case the trigger must not
+look like a reply (`switched to home`, `already on home`, or text that
+starts with `failed:`).
 
 Set the file mode to 600. The daemon refuses to start if group or
 others can read it:

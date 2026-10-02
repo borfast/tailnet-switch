@@ -46,16 +46,33 @@ can read it.
 ```toml
 server = "http://192.168.1.10:8080"
 topic = "a-long-random-topic-name"
-reply_topic = "a-long-random-topic-name-reply"
+reply_topic = "a-long-random-topic-name-reply"   # optional, default: topic
 token = "tk_..."             # optional; read on topic, write on reply_topic
 trigger = "switch home"
 home_account = "you@home.example"
 ```
 
+`reply_topic` is optional. Without it, replies go to `topic`. The daemon
+then also receives its own replies; they never match the trigger, because
+`load` rejects a trigger that looks like a reply when the topics are the
+same.
+
 `token` is optional, for ntfy servers without login. Without it, no
 `Authorization` header is sent and a warning is logged at start. The topic
 name is then the only secret. All other fields are required. Unknown
 fields are an error.
+
+## Init command
+
+`tailnet-switch init` asks for each setting on the terminal and writes the
+config file. Defaults: topic `tailnet-switch-<12 random hex chars>`, reply
+topic = topic, no token, trigger `switch home`. It lists profiles from
+`tailscale switch --list` and asks for a number; if that fails, it asks
+for the account as text. A server URL must start with `http://` or
+`https://`. It creates the file with mode 600 and fails if the file
+exists. It then loads the file to check it and prints a `curl` test
+command with the token shown as `<token>`. Any other argument prints
+usage and exits 2.
 
 ## Errors
 
