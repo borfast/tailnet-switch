@@ -29,6 +29,9 @@ fn main() {
         "tailnet-switch: listening on {} topic {}",
         cfg.server, cfg.topic
     );
+    if cfg.token.is_none() {
+        eprintln!("tailnet-switch: no token set, using topic name only");
+    }
 
     let agent = ntfy::agent();
     let switcher = Switcher::new("tailscale");

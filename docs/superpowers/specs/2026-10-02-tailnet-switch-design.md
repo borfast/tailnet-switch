@@ -18,7 +18,8 @@ so this works while it is on the work tailnet.
 
 1. Read `~/.config/tailnet-switch/config.toml` once at start.
 2. Open a long GET to `<server>/<topic>/json` with header
-   `Authorization: Bearer <token>`. ntfy sends one JSON object per line.
+   `Authorization: Bearer <token>` if a token is set. ntfy sends one JSON
+   object per line.
 3. For each line with `"event": "message"`, compare `message` (trimmed)
    with `trigger`. Exact match only. Other lines and events are ignored.
 4. On a match:
@@ -46,12 +47,15 @@ can read it.
 server = "http://192.168.1.10:8080"
 topic = "a-long-random-topic-name"
 reply_topic = "a-long-random-topic-name-reply"
-token = "tk_..."             # read on topic, write on reply_topic
+token = "tk_..."             # optional; read on topic, write on reply_topic
 trigger = "switch home"
 home_account = "you@home.example"
 ```
 
-All fields are required. Unknown fields are an error.
+`token` is optional, for ntfy servers without login. Without it, no
+`Authorization` header is sent and a warning is logged at start. The topic
+name is then the only secret. All other fields are required. Unknown
+fields are an error.
 
 ## Errors
 

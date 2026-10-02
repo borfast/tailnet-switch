@@ -15,8 +15,8 @@
 - No async runtime. No crates beyond `ureq`, `serde`, `serde_json`, `toml`.
 - Use `ureq` 3.x. It has no idle read timeout, so each stream gets a total body limit: `timeout_recv_body` = 300 s. 2.x is not used: no release since 2024-12.
 - Config path: `$HOME/.config/tailnet-switch/config.toml`. Mode must have no group/other bits (`mode & 0o077 == 0`).
-- Config fields, all required, unknown fields rejected: `server`, `topic`, `reply_topic`, `token`, `trigger`, `home_account`.
-- Stream URL: `<server>/<topic>/json`, header `Authorization: Bearer <token>`. Reply: POST body to `<server>/<reply_topic>`, same header.
+- Config fields, unknown fields rejected: `server`, `topic`, `reply_topic`, `trigger`, `home_account` (required), `token` (optional).
+- Stream URL: `<server>/<topic>/json`, header `Authorization: Bearer <token>` only when `token` is set. Reply: POST body to `<server>/<reply_topic>`, same header rule.
 - Reply texts, exact: `switched to home`, `already on home`, `failed: <reason>`.
 - Backoff: 1 s, doubles, cap 60 s, reset to 1 s after any received line.
 - HTTP 401/403: exit 1. Config errors: exit 1. All else: retry.
@@ -55,7 +55,7 @@
 
 **Interfaces:**
 - Produces:
-  - `pub struct Config { pub server: String, pub topic: String, pub reply_topic: String, pub token: String, pub trigger: String, pub home_account: String }` with `#[derive(Deserialize)]`, `#[serde(deny_unknown_fields)]`, and a manual `Debug` that redacts `token`.
+  - `pub struct Config { pub server: String, pub topic: String, pub reply_topic: String, pub token: Option<String>, pub trigger: String, pub home_account: String }` with `#[derive(Deserialize)]`, `#[serde(deny_unknown_fields)]`, and a manual `Debug` that redacts `token`.
   - `pub enum ConfigError { Io(std::io::Error), Mode(u32), Parse(String) }` with `Display`.
   - `pub fn load(path: &Path) -> Result<Config, ConfigError>`: stat, check mode, read, `toml::from_str`. Trim a trailing `/` from `server`.
   - `pub fn default_path() -> Option<PathBuf>`: `$HOME/.config/tailnet-switch/config.toml`.
@@ -69,6 +69,7 @@
   - `unknown_field_fails`: extra `foo = 1` → `Err(ConfigError::Parse(_))`.
   - `group_readable_fails`: mode 640 → `Err(ConfigError::Mode(0o640))`.
   - `missing_file_fails`: → `Err(ConfigError::Io(_))`.
+  - `token_is_optional`: no `token` line → `Ok`, `cfg.token == None`.
   - `debug_redacts_token`: `format!("{cfg:?}")` contains `<redacted>` and not the token value.
 
 - [ ] **Step 3: Run `cargo test config`.** Expected: FAIL (does not compile).
@@ -160,6 +161,7 @@ c5f6  Example Home Net    home@example.net*
 
 - [ ] **Step 1: Write failing tests in `tests/listen.rs`.** Fake ntfy: a `std::net::TcpListener` on `127.0.0.1:0` in a thread. It reads each request's head, records method, path and `Authorization` header, and for the GET returns `HTTP/1.1 200 OK`, `Content-Type: application/x-ndjson`, `Connection: close`, then given lines, then closes. For the POST it reads the body (by `Content-Length`), records it, returns `200`. Use the fake `tailscale` script approach from Task 3 (copy the helper; tests cannot share private test code across crates).
   - `trigger_switches_and_replies`: lines `open`, `keepalive`, trigger message (id `m1`), work current → recorded POST to `/<reply_topic>` with body `switched to home`; GET had `Authorization: Bearer <token>`; `since == Since::Id("m1")`; returns `Ended`.
+  - `no_token_sends_no_auth_header`: `cfg.token = None`, trigger message → GET and POST have no `Authorization` header; reply body `switched to home`.
   - `non_trigger_does_nothing`: message `hello` → no POST, no switch call.
   - `switch_failure_replies_failed`: switch exits 1, stderr `boom` → body `failed: boom`.
   - `unauthorized_is_fatal`: server returns `401` → `Fatal(_)`.
@@ -183,7 +185,7 @@ c5f6  Example Home Net    home@example.net*
 **Interfaces:**
 - Consumes: `config::{default_path, load}`, `ntfy::{agent, listen_once, End, Since}` (start with `Since::Start`), `Switcher::new("tailscale")`, `Backoff`.
 
-- [ ] **Step 1: Implement `main`.** Load config; on error `eprintln!` and `exit(1)`. Loop: `listen_once` with `on_line` calling `backoff.reset()`. `Fatal(msg)` → log, `exit(1)`. `Ended` → `sleep(backoff.next())`, log the wait. Log one line at start (server and topic, never the token).
+- [ ] **Step 1: Implement `main`.** Load config; on error `eprintln!` and `exit(1)`. Loop: `listen_once` with `on_line` calling `backoff.reset()`. `Fatal(msg)` → log, `exit(1)`. `Ended` → `sleep(backoff.next())`, log the wait. Log one line at start (server and topic, never the token). If `token` is `None`, also log `no token set, using topic name only`.
 - [ ] **Step 2: Write `contrib/tailnet-switch.service`:**
 ```ini
 [Unit]
@@ -200,6 +202,6 @@ MemoryMax=32M
 [Install]
 WantedBy=default.target
 ```
-- [ ] **Step 3: Write `README.md`:** what it does; config example from the spec with `chmod 600`; the token needs read on `topic` and write on `reply_topic`; `sudo tailscale set --operator=$USER` on each profile; install steps: `cargo build --release`, `install -Dm755 target/release/tailnet-switch ~/.local/bin/tailnet-switch`, `install -Dm644 contrib/tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service`, `systemctl --user daemon-reload`, `systemctl --user enable --now tailnet-switch`, `loginctl enable-linger $USER`; how to test: `curl -H "Authorization: Bearer <token>" -d "switch home" <server>/<topic>`; logs: `journalctl --user -u tailnet-switch -f`.
+- [ ] **Step 3: Write `README.md`:** what it does; config example from the spec with `chmod 600`; `token` is optional; with login, the token needs read on `topic` and write on `reply_topic` (show the `ntfy user add` / `ntfy access` / `ntfy token add` commands); without login, leave it out and use a long random topic name; `sudo tailscale set --operator=$USER` on each profile; install steps: `cargo build --release`, `install -Dm755 target/release/tailnet-switch ~/.local/bin/tailnet-switch`, `install -Dm644 contrib/tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service`, `systemctl --user daemon-reload`, `systemctl --user enable --now tailnet-switch`, `loginctl enable-linger $USER`; how to test: `curl -H "Authorization: Bearer <token>" -d "switch home" <server>/<topic>`; logs: `journalctl --user -u tailnet-switch -f`.
 - [ ] **Step 4: Verify.** Run `cargo test` (all pass), `cargo clippy -- -D warnings` (no warnings), `cargo build --release`. Run the release binary with no config file present: `HOME=$(mktemp -d) target/release/tailnet-switch; echo $?` → error message, `1`.
 - [ ] **Step 5: Commit** `feat: add main loop, service file and README`.

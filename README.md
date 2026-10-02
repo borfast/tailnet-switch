@@ -15,12 +15,13 @@ Create `~/.config/tailnet-switch/config.toml`:
 server = "http://192.168.1.10:8080"
 topic = "a-long-random-topic-name"
 reply_topic = "a-long-random-topic-name-reply"
-token = "<token>"
+token = "<token>"   # optional, see below
 trigger = "switch home"
 home_account = "you@home.example"
 ```
 
-All fields are required. Unknown fields are an error.
+`token` is optional. All other fields are required. Unknown fields are an
+error.
 
 Set the file mode to 600. The daemon refuses to start if group or
 others can read it:
@@ -29,8 +30,21 @@ others can read it:
 chmod 600 ~/.config/tailnet-switch/config.toml
 ```
 
-The token needs read access on `topic` and write access on
-`reply_topic`.
+If your ntfy server uses login, set `token`. The token needs read access
+on `topic` and write access on `reply_topic`. To make one on the ntfy
+server:
+
+```sh
+ntfy user add tailnet-switch
+ntfy access tailnet-switch <topic> read-only
+ntfy access tailnet-switch <reply_topic> write-only
+ntfy token add tailnet-switch
+```
+
+If your ntfy server has no login, leave `token` out. The daemon then
+sends no `Authorization` header and logs a warning at start. Anyone who
+can reach ntfy and knows the topic name can then trigger a switch, so
+use a long, random topic name.
 
 ## Tailscale setup
 
@@ -62,6 +76,8 @@ Send a trigger message:
 ```sh
 curl -H "Authorization: Bearer <token>" -d "switch home" <server>/<topic>
 ```
+
+Without a token, leave out the `-H` part.
 
 The daemon should switch Tailscale profiles and post a reply on
 `reply_topic`.

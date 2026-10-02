@@ -24,7 +24,7 @@ fn test_config(server: String) -> Config {
         server,
         topic: "t".to_string(),
         reply_topic: "t-reply".to_string(),
-        token: "tok123".to_string(),
+        token: Some("tok123".to_string()),
         trigger: "switch home".to_string(),
         home_account: "home@example.net".to_string(),
     }
@@ -199,6 +199,29 @@ fn trigger_switches_and_replies() {
 
     let post = requests.iter().find(|r| r.method == "POST").unwrap();
     assert_eq!(post.path, "/t-reply");
+    assert_eq!(post.body.as_deref(), Some("switched to home"));
+}
+
+#[test]
+fn no_token_sends_no_auth_header() {
+    let server = FakeNtfy::start(200, vec![message_line("m1", "switch home")], None);
+    let mut cfg = test_config(server.url());
+    cfg.token = None;
+    let dir = temp_dir("no-token");
+    let bin = write_fake_tailscale(WORK_CURRENT_LIST, 0, "", &dir.join("log"));
+    let sw = Switcher::new(bin);
+    let a = agent();
+    let mut since = Since::Start;
+    let mut on_line = || {};
+
+    let result = listen_once(&a, &cfg, &sw, &mut since, &mut on_line);
+
+    assert_eq!(result, End::Ended);
+    let requests = server.requests();
+    let get = requests.iter().find(|r| r.method == "GET").unwrap();
+    assert_eq!(get.authorization, None);
+    let post = requests.iter().find(|r| r.method == "POST").unwrap();
+    assert_eq!(post.authorization, None);
     assert_eq!(post.body.as_deref(), Some("switched to home"));
 }
 

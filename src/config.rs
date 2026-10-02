@@ -13,7 +13,8 @@ pub struct Config {
     pub server: String,
     pub topic: String,
     pub reply_topic: String,
-    pub token: String,
+    #[serde(default)]
+    pub token: Option<String>,
     pub trigger: String,
     pub home_account: String,
 }
@@ -159,6 +160,15 @@ mod tests {
         let path = temp_path("missing");
         let result = load(&path);
         assert!(matches!(result, Err(ConfigError::Io(_))));
+    }
+
+    #[test]
+    fn token_is_optional() {
+        let contents = VALID.replace(r#"token = "tk_secret""#, "");
+        let path = write_with_mode(&contents, 0o600);
+        let cfg = load(&path).unwrap();
+        assert_eq!(cfg.token, None);
+        fs::remove_file(&path).ok();
     }
 
     #[test]

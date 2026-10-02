@@ -91,8 +91,10 @@ pub fn listen_once(
     on_line: &mut dyn FnMut(),
 ) -> End {
     let url = format!("{}/{}/json", cfg.server, cfg.topic);
-    let auth = format!("Bearer {}", cfg.token);
-    let request = agent.get(&url).header("Authorization", auth.as_str());
+    let mut request = agent.get(&url);
+    if let Some(token) = &cfg.token {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
     let request = match since {
         Since::Start => request,
         Since::Id(id) => request.query("since", id.as_str()),
@@ -160,11 +162,11 @@ pub fn listen_once(
 /// Posts `text` as a reply. Logs on failure; never panics.
 pub fn reply(agent: &ureq::Agent, cfg: &Config, text: &str) {
     let url = format!("{}/{}", cfg.server, cfg.reply_topic);
-    let auth = format!("Bearer {}", cfg.token);
-    let result = agent
-        .post(&url)
-        .header("Authorization", auth.as_str())
-        .send(text);
+    let mut request = agent.post(&url);
+    if let Some(token) = &cfg.token {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
+    let result = request.send(text);
     if let Err(e) = result {
         eprintln!("tailnet-switch: ntfy reply failed: {e}");
     }
