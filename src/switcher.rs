@@ -118,9 +118,8 @@ mod tests {
         dir
     }
 
-    /// Writes a fake `tailscale` script into the log path's directory: it logs every
-    /// invocation, answers `switch --list` with `list_output`, and answers any other
-    /// call with `switch_exit_code` and `switch_stderr`. Returns the script's path.
+    /// Writes a fake `tailscale` script that logs invocations, answers `switch --list`
+    /// with `list_output`, and otherwise exits with `switch_exit_code`/`switch_stderr`.
     fn write_fake_tailscale(
         list_output: &str,
         switch_exit_code: i32,
@@ -131,6 +130,9 @@ mod tests {
         let script_path = dir.join("tailscale");
         let script = format!(
             "#!/bin/sh\n\
+             if [ \"$1\" = --probe ]; then\n\
+             exit 0\n\
+             fi\n\
              echo \"$@\" >> '{log}'\n\
              if [ \"$1\" = switch ] && [ \"$2\" = --list ]; then\n\
              cat <<'TAILNET_SWITCH_LIST_EOF'\n\
@@ -142,16 +144,26 @@ mod tests {
              exit {switch_exit_code}\n",
             log = log_path.display(),
         );
-        // Write via an explicit handle and sync before closing: a write+exec
-        // immediately after fs::write can race as ETXTBSY under concurrency.
-        {
-            use std::io::Write;
-            let mut file = fs::File::create(&script_path).unwrap();
-            file.write_all(script.as_bytes()).unwrap();
-            file.sync_all().unwrap();
-        }
+        fs::write(&script_path, script).unwrap();
         fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_executable(&script_path);
         script_path
+    }
+
+    /// Probe-execs the script (a no-op `--probe` arg) until exec stops racing
+    /// ETXTBSY: once our probe succeeds, no later fork can still hold our write fd.
+    fn wait_until_executable(script_path: &Path) {
+        const MAX_TRIES: u32 = 200;
+        for _ in 0..MAX_TRIES {
+            match Command::new(script_path).arg("--probe").output() {
+                Ok(_) => return,
+                Err(e) if e.raw_os_error() == Some(26) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(e) => panic!("fake tailscale probe failed: {e}"),
+            }
+        }
+        panic!("fake tailscale script still busy after {MAX_TRIES} probes");
     }
 
     #[test]
@@ -229,6 +241,17 @@ mod tests {
         let outcome = Switcher::new(bin).switch_home("home@example.net");
 
         assert_eq!(outcome, Err("boom".to_string()));
+    }
+
+    #[test]
+    fn switch_failure_empty_stderr_reports_status() {
+        let dir = temp_dir("switch-failure-empty-stderr");
+        let log_path = dir.join("log");
+        let bin = write_fake_tailscale(WORK_CURRENT_LIST, 3, "", &log_path);
+
+        let outcome = Switcher::new(bin).switch_home("home@example.net");
+
+        assert_eq!(outcome, Err("exit status 3".to_string()));
     }
 
     #[test]
