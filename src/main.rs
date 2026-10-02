@@ -13,15 +13,15 @@ fn main() {
         Some(path) => path,
         None => {
             eprintln!("tailnet-switch: cannot find config path: $HOME is not set");
-            exit(1);
+            stop();
         }
     };
 
     let cfg = match config::load(&path) {
         Ok(cfg) => cfg,
         Err(e) => {
-            eprintln!("tailnet-switch: {e}");
-            exit(1);
+            eprintln!("tailnet-switch: {}: {e}", path.display());
+            stop();
         }
     };
 
@@ -42,7 +42,7 @@ fn main() {
         match end {
             End::Fatal(msg) => {
                 eprintln!("tailnet-switch: {msg}");
-                exit(1);
+                stop();
             }
             End::Ended => {
                 let wait = backoff.next();
@@ -51,4 +51,12 @@ fn main() {
             }
         }
     }
+}
+
+/// Exits with status 1, which the systemd unit does not restart.
+fn stop() -> ! {
+    eprintln!(
+        "tailnet-switch: stopping. Fix the problem, then run: systemctl --user restart tailnet-switch"
+    );
+    exit(1);
 }
