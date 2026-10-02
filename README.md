@@ -1,0 +1,73 @@
+# tailnet-switch
+
+A small daemon that listens on an ntfy topic. When it sees a trigger
+message, it runs `tailscale switch` to your home Tailscale profile. It
+replies on a second ntfy topic with the result.
+
+It uses no async runtime and holds one long HTTP connection. It
+reconnects with a growing wait if the connection drops.
+
+## Config
+
+Create `~/.config/tailnet-switch/config.toml`:
+
+```toml
+server = "http://192.168.1.10:8080"
+topic = "a-long-random-topic-name"
+reply_topic = "a-long-random-topic-name-reply"
+token = "<token>"
+trigger = "switch home"
+home_account = "you@home.example"
+```
+
+All fields are required. Unknown fields are an error.
+
+Set the file mode to 600. The daemon refuses to start if group or
+others can read it:
+
+```sh
+chmod 600 ~/.config/tailnet-switch/config.toml
+```
+
+The token needs read access on `topic` and write access on
+`reply_topic`.
+
+## Tailscale setup
+
+Run this once for each Tailscale profile, so the daemon can switch
+profiles as your normal user, without root:
+
+```sh
+sudo tailscale set --operator=$USER
+```
+
+## Install
+
+```sh
+cargo build --release
+install -Dm755 target/release/tailnet-switch ~/.local/bin/tailnet-switch
+install -Dm644 contrib/tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service
+systemctl --user daemon-reload
+systemctl --user enable --now tailnet-switch
+loginctl enable-linger $USER
+```
+
+`loginctl enable-linger` lets the service run without an active login
+session.
+
+## Testing
+
+Send a trigger message:
+
+```sh
+curl -H "Authorization: Bearer <token>" -d "switch home" <server>/<topic>
+```
+
+The daemon should switch Tailscale profiles and post a reply on
+`reply_topic`.
+
+## Logs
+
+```sh
+journalctl --user -u tailnet-switch -f
+```

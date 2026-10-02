@@ -1,0 +1,13 @@
+[Unit]
+Description=Switch Tailscale to home tailnet on ntfy message
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/tailnet-switch
+Restart=on-failure
+RestartSec=30
+MemoryMax=32M
+
+[Install]
+WantedBy=default.target
