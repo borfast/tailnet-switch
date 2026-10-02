@@ -6,14 +6,14 @@
 
 **Architecture:** One blocking loop. `ntfy::listen_once` opens one streaming GET and handles lines until the stream ends. `main` wraps it in a reconnect loop with backoff. Pure logic (config, line parsing, backoff, `switch --list` parsing) lives in small modules with unit tests.
 
-**Tech Stack:** Rust 1.99 (rustup), `ureq` 2.x (feature `tls`, rustls), `serde` (derive), `serde_json`, `toml`. Dev: none beyond std.
+**Tech Stack:** Rust 1.99 (rustup), `ureq` 3.x (feature `rustls`), `serde` (derive), `serde_json`, `toml`. Dev: none beyond std.
 
 **Spec:** `docs/superpowers/specs/2026-10-02-tailnet-switch-design.md`
 
 ## Global Constraints
 
 - No async runtime. No crates beyond `ureq`, `serde`, `serde_json`, `toml`.
-- Use `ureq` 2.x, not 3.x: 2.x has `AgentBuilder::timeout_read` (per-read idle timeout), which the stream needs.
+- Use `ureq` 3.x. It has no idle read timeout, so each stream gets a total body limit: `timeout_recv_body` = 300 s. 2.x is not used: no release since 2024-12.
 - Config path: `$HOME/.config/tailnet-switch/config.toml`. Mode must have no group/other bits (`mode & 0o077 == 0`).
 - Config fields, all required, unknown fields rejected: `server`, `topic`, `reply_topic`, `token`, `trigger`, `home_account`.
 - Stream URL: `<server>/<topic>/json`, header `Authorization: Bearer <token>`. Reply: POST body to `<server>/<reply_topic>`, same header.
@@ -25,9 +25,9 @@
 
 ## Review Focus
 
-1. **Silent dead connection** (NAT or Wi-Fi drop, no FIN): ntfy sends a keepalive every 45 s, so a read idle for 90 s must end the stream and reconnect. Task 4 sets `timeout_read(90 s)`; test `idle_stream_times_out`.
+1. **Silent dead connection** (NAT or Wi-Fi drop, no FIN): the 300 s body limit must end the stream even while a read is blocked, then reconnect. Task 4 test `body_limit_ends_stream`.
 2. **Server closes the stream cleanly** (ntfy restart): must reconnect with backoff, not exit and not loop fast. Task 4 test `clean_eof_returns_ended`; Task 2 backoff tests.
-3. **Trigger sent while disconnected:** after a reconnect, ask for missed messages with `since=<last message id>`. First connect sends no `since` (do not replay old triggers at start). Task 4 test `reconnect_uses_since`.
+3. **Trigger sent during the reconnect gap** (every 5 min, and after errors): reconnect with `since=<last message id>`, or `since=<time of last event>` if no message came yet. First connect sends no `since` (do not replay old triggers at start). Task 2 test `open_event_gives_time`; Task 4 tests `reconnect_uses_since`, `since_from_event_time`.
 4. **Token leak in logs:** `Config`'s `Debug` must print `token: "<redacted>"`. Task 1 test `debug_redacts_token`.
 5. **`home_account` not in profile list** (typo, logged out): reply `failed: profile <name> not found`, do not run `tailscale switch`. Task 3 test `unknown_profile_fails`.
 
@@ -60,7 +60,7 @@
   - `pub fn load(path: &Path) -> Result<Config, ConfigError>`: stat, check mode, read, `toml::from_str`. Trim a trailing `/` from `server`.
   - `pub fn default_path() -> Option<PathBuf>`: `$HOME/.config/tailnet-switch/config.toml`.
 
-- [ ] **Step 1: `cargo init --lib --name tailnet-switch`, add deps** (`ureq = { version = "2", default-features = false, features = ["tls"] }`, `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.9"` or latest). Add `src/main.rs` stub. Run `cargo build`. Expected: builds.
+- [ ] **Step 1: `cargo init --lib --name tailnet-switch`, add deps** (`ureq = { version = "3", default-features = false, features = ["rustls"] }`, `serde = { version = "1", features = ["derive"] }`, `serde_json = "1"`, `toml = "0.9"` or latest). Add `src/main.rs` stub. Run `cargo build`. Expected: builds.
 
 - [ ] **Step 2: Write failing tests in `src/config.rs`** (`#[cfg(test)]`, write temp files under `std::env::temp_dir()` with a unique name, set mode with `std::os::unix::fs::PermissionsExt`):
   - `valid_file_loads`: all six fields, mode 600 → `Ok`, `cfg.trigger == "switch home"`.
@@ -85,15 +85,15 @@
 
 **Interfaces:**
 - Produces:
-  - `pub enum Line { Trigger { id: String }, Message { id: String }, Other }` in `stream.rs`.
-  - `pub fn classify(line: &str, trigger: &str) -> Line`: parse with `serde_json::from_str::<serde_json::Value>`. `event == "message"` and `message.trim() == trigger` → `Trigger`. Other `message` events → `Message`. Anything else, including bad JSON → `Other`. `id` is the event's `id` string.
+  - `pub enum Line { Trigger { id: String }, Message { id: String }, Event { time: i64 }, Other }` in `stream.rs`.
+  - `pub fn classify(line: &str, trigger: &str) -> Line`: parse with `serde_json::from_str::<serde_json::Value>`. `event == "message"` and `message.trim() == trigger` → `Trigger`. Other `message` events → `Message`. Other valid events with a numeric `time` (`open`, `keepalive`) → `Event { time }`. Anything else, including bad JSON → `Other`. `id` is the event's `id` string.
   - `pub struct Backoff` in `backoff.rs`: `pub fn new() -> Self`, `pub fn next(&mut self) -> Duration`, `pub fn reset(&mut self)`.
 
 - [ ] **Step 1: Write failing tests:**
   - `trigger_matches`: `{"id":"a1","event":"message","message":"switch home"}` → `Trigger{id:"a1"}`.
   - `trigger_trims_whitespace`: message `"  switch home\n"` → `Trigger`.
   - `near_match_is_message`: `"switch home now"` and `"Switch Home"` → `Message`.
-  - `keepalive_and_open_are_other`: `{"id":"x","event":"keepalive"}`, `{"id":"x","event":"open"}` → `Other`.
+  - `open_event_gives_time`: `{"id":"x","time":1790000000,"event":"open"}` and the same with `keepalive` → `Event{time:1790000000}`.
   - `bad_json_is_other`: `"not json"` and `""` → `Other`.
   - `backoff_sequence`: `next()` six times then twice more → 1, 2, 4, 8, 16, 32, 60, 60 seconds.
   - `backoff_reset`: two `next()`, `reset()`, `next()` → 1 s.
@@ -147,23 +147,26 @@ c5f6  Example Home Net    home@example.net*
 **Interfaces:**
 - Consumes: `Config` (Task 1), `classify`/`Line` (Task 2), `Switcher`/`Outcome` (Task 3).
 - Produces:
-  - `pub fn agent() -> ureq::Agent`: `AgentBuilder::new().timeout_connect(10 s).timeout_read(90 s).build()`.
+  - `pub fn agent() -> ureq::Agent`: calls `agent_with_body_limit(300 s)`.
+  - `pub fn agent_with_body_limit(d: Duration) -> ureq::Agent`: `Agent::config_builder().timeout_connect(Some(10 s)).timeout_recv_response(Some(30 s)).timeout_recv_body(Some(d)).build().into()`.
   - `pub enum End { Ended, Fatal(String) }`.
-  - `pub fn listen_once(agent: &ureq::Agent, cfg: &Config, sw: &Switcher, since: &mut Option<String>, on_line: &mut dyn FnMut()) -> End`.
-    - GET `<server>/<topic>/json`, plus `?since=<id>` when `since` is `Some`.
-    - `Err(Status(401|403, _))` → `Fatal("unauthorized (HTTP N)")`. Other errors → log, `Ended`.
-    - Read with `BufReader::lines()`. For each line call `on_line()` (main uses it to reset backoff). `Trigger`/`Message` set `*since = Some(id)`. On `Trigger`: call `sw.switch_home(&cfg.home_account)`, map to the reply text, call `reply`.
+  - `#[derive(Debug, PartialEq)] pub enum Since { Start, Time(i64), Id(String) }`. `Start` = no query param.
+  - `pub fn listen_once(agent: &ureq::Agent, cfg: &Config, sw: &Switcher, since: &mut Since, on_line: &mut dyn FnMut()) -> End`.
+    - GET `<server>/<topic>/json`, plus `?since=<id>` for `Id`, `?since=<time>` for `Time`.
+    - `Err(ureq::Error::StatusCode(401|403))` → `Fatal("unauthorized (HTTP N)")`. Other errors → log, `Ended`.
+    - Read `resp.into_body().into_reader()` with `BufReader::lines()`. For each line call `on_line()` (main uses it to reset backoff). `Trigger`/`Message` set `*since = Since::Id(id)`. `Event { time }` sets `*since = Since::Time(time)` unless `since` is already `Id`. On `Trigger`: call `sw.switch_home(&cfg.home_account)`, map to the reply text, call `reply`.
     - Read error or EOF → `Ended`.
   - `pub fn reply(agent: &ureq::Agent, cfg: &Config, text: &str)`: POST, log on failure, never panic.
 
 - [ ] **Step 1: Write failing tests in `tests/listen.rs`.** Fake ntfy: a `std::net::TcpListener` on `127.0.0.1:0` in a thread. It reads each request's head, records method, path and `Authorization` header, and for the GET returns `HTTP/1.1 200 OK`, `Content-Type: application/x-ndjson`, `Connection: close`, then given lines, then closes. For the POST it reads the body (by `Content-Length`), records it, returns `200`. Use the fake `tailscale` script approach from Task 3 (copy the helper; tests cannot share private test code across crates).
-  - `trigger_switches_and_replies`: lines `open`, `keepalive`, trigger message (id `m1`), work current → recorded POST to `/<reply_topic>` with body `switched to home`; GET had `Authorization: Bearer <token>`; `since == Some("m1")`; returns `Ended`.
+  - `trigger_switches_and_replies`: lines `open`, `keepalive`, trigger message (id `m1`), work current → recorded POST to `/<reply_topic>` with body `switched to home`; GET had `Authorization: Bearer <token>`; `since == Since::Id("m1")`; returns `Ended`.
   - `non_trigger_does_nothing`: message `hello` → no POST, no switch call.
   - `switch_failure_replies_failed`: switch exits 1, stderr `boom` → body `failed: boom`.
   - `unauthorized_is_fatal`: server returns `401` → `Fatal(_)`.
   - `clean_eof_returns_ended`: no lines, close → `Ended`.
-  - `reconnect_uses_since`: call with `since = Some("m1")` → GET path is `/<topic>/json?since=m1`.
-  - `idle_stream_times_out`: build an agent with `timeout_read(1 s)` (make `agent()` call a `pub fn agent_with_read_timeout(d: Duration)`), server sends headers then nothing for 3 s → returns `Ended` in under 3 s.
+  - `reconnect_uses_since`: call with `Since::Id("m1")` → GET path is `/<topic>/json?since=m1`.
+  - `since_from_event_time`: lines `open` (time 1790000000), keepalive, close, starting with `Since::Start` → `Since::Time(1790000000)`; a second run starting from `Since::Id("m1")` with the same lines keeps `Id("m1")`.
+  - `body_limit_ends_stream`: `agent_with_body_limit(1 s)`, server sends headers then nothing for 5 s → returns `Ended` in under 3 s.
 - [ ] **Step 2: Run `cargo test --test listen`.** Expected: FAIL.
 - [ ] **Step 3: Implement `ntfy.rs`.**
 - [ ] **Step 4: Run `cargo test`.** Expected: all pass.
@@ -178,7 +181,7 @@ c5f6  Example Home Net    home@example.net*
 - Create: `contrib/tailnet-switch.service`, `README.md`
 
 **Interfaces:**
-- Consumes: `config::{default_path, load}`, `ntfy::{agent, listen_once, End}`, `Switcher::new("tailscale")`, `Backoff`.
+- Consumes: `config::{default_path, load}`, `ntfy::{agent, listen_once, End, Since}` (start with `Since::Start`), `Switcher::new("tailscale")`, `Backoff`.
 
 - [ ] **Step 1: Implement `main`.** Load config; on error `eprintln!` and `exit(1)`. Loop: `listen_once` with `on_line` calling `backoff.reset()`. `Fatal(msg)` → log, `exit(1)`. `Ended` → `sleep(backoff.next())`, log the wait. Log one line at start (server and topic, never the token).
 - [ ] **Step 2: Write `contrib/tailnet-switch.service`:**

@@ -28,10 +28,14 @@ so this works while it is on the work tailnet.
 5. POST a short result to `<server>/<reply_topic>`: "switched to home",
    "already on home", or "failed: <reason>".
 6. If the connection drops, wait and reconnect. Waits double from 1 s up
-   to 60 s. Any line received resets the wait to 1 s. A read idle for
-   90 s (ntfy keepalive is 45 s) ends the stream and reconnects.
-7. On reconnect, add `?since=<last message id>` so a trigger sent while
-   disconnected is not lost. The first connect has no `since`.
+   to 60 s. Any line received resets the wait to 1 s.
+7. Each stream has a 5 minute body limit. Then it closes and reconnects.
+   This also finds a connection that died without a signal (ureq 3 has
+   no idle read timeout).
+8. On reconnect, add `?since=<value>` so a trigger sent while
+   disconnected is not lost. The value is the last message ID, or, if no
+   message came yet, the `time` of the last event. The first connect has
+   no `since`.
 
 ## Config
 
@@ -61,7 +65,7 @@ All fields are required. Unknown fields are an error.
 
 ## Dependencies
 
-`ureq` (blocking HTTP, rustls), `serde`, `serde_json`, `toml`.
+`ureq` 3.x (blocking HTTP, rustls), `serde`, `serde_json`, `toml`.
 
 ## Code layout
 
