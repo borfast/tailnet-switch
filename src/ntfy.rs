@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::config::Config;
 use crate::stream::{Line, classify};
-use crate::switcher::{Outcome, Switcher};
+use crate::switcher::Switcher;
 
 /// Longest line read from the ntfy stream. A server that sends more bytes
 /// than this with no newline is treated as misbehaving, and we reconnect
@@ -136,11 +136,7 @@ pub fn listen_once(
         match classify(&line, &cfg.trigger) {
             Line::Trigger { id } => {
                 *since = Since::Id(id);
-                let text = match sw.switch_home(&cfg.home_account) {
-                    Ok(Outcome::Switched) => "switched to home".to_string(),
-                    Ok(Outcome::AlreadyHome) => "already on home".to_string(),
-                    Err(reason) => format!("failed: {reason}"),
-                };
+                let text = crate::reply::text(&sw.switch_home(&cfg.home_account));
                 reply(agent, cfg, &text);
             }
             Line::Message { id } => {
@@ -161,7 +157,7 @@ pub fn listen_once(
 
 /// Posts `text` as a reply. Logs on failure; never panics.
 pub fn reply(agent: &ureq::Agent, cfg: &Config, text: &str) {
-    let url = format!("{}/{}", cfg.server, cfg.reply_topic);
+    let url = format!("{}/{}", cfg.server, cfg.reply_topic());
     let mut request = agent.post(&url);
     if let Some(token) = &cfg.token {
         request = request.header("Authorization", format!("Bearer {token}"));

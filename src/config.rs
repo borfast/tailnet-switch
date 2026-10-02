@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     pub server: String,
     pub topic: String,
-    pub reply_topic: String,
+    #[serde(default)]
+    pub reply_topic: Option<String>,
     #[serde(default)]
     pub token: Option<String>,
     pub trigger: String,
@@ -24,11 +25,18 @@ impl fmt::Debug for Config {
         f.debug_struct("Config")
             .field("server", &self.server)
             .field("topic", &self.topic)
-            .field("reply_topic", &self.reply_topic)
+            .field("reply_topic", &self.reply_topic())
             .field("token", &"<redacted>")
             .field("trigger", &self.trigger)
             .field("home_account", &self.home_account)
             .finish()
+    }
+}
+
+impl Config {
+    /// The topic for replies: `reply_topic` if set, else `topic`.
+    pub fn reply_topic(&self) -> &str {
+        self.reply_topic.as_deref().unwrap_or(&self.topic)
     }
 }
 
@@ -63,6 +71,11 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let mut cfg: Config =
         toml::from_str(&contents).map_err(|e| ConfigError::Parse(e.to_string()))?;
     cfg.server = cfg.server.trim_end_matches('/').to_string();
+    if cfg.reply_topic() == cfg.topic && crate::reply::is_reply(cfg.trigger.trim()) {
+        return Err(ConfigError::Parse(
+            "trigger looks like a reply, and replies go to the same topic".to_string(),
+        ));
+    }
     Ok(cfg)
 }
 
@@ -160,6 +173,52 @@ mod tests {
         let path = temp_path("missing");
         let result = load(&path);
         assert!(matches!(result, Err(ConfigError::Io(_))));
+    }
+
+    #[test]
+    fn reply_topic_defaults_to_topic() {
+        let contents = VALID.replace(r#"reply_topic = "a-topic-reply""#, "");
+        let path = write_with_mode(&contents, 0o600);
+        let cfg = load(&path).unwrap();
+        assert_eq!(cfg.reply_topic(), "a-topic");
+        fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn reply_topic_when_set() {
+        let path = write_with_mode(VALID, 0o600);
+        let cfg = load(&path).unwrap();
+        assert_eq!(cfg.reply_topic(), "a-topic-reply");
+        fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn trigger_like_reply_on_shared_topic_fails() {
+        for trigger in ["switched to home", "already on home", "failed: x"] {
+            let contents = VALID
+                .replace(r#"reply_topic = "a-topic-reply""#, "")
+                .replace(
+                    r#"trigger = "switch home""#,
+                    &format!("trigger = \"{trigger}\""),
+                );
+            let path = write_with_mode(&contents, 0o600);
+            assert!(
+                matches!(load(&path), Err(ConfigError::Parse(_))),
+                "{trigger}"
+            );
+            fs::remove_file(&path).ok();
+        }
+    }
+
+    #[test]
+    fn trigger_like_reply_on_own_reply_topic_is_fine() {
+        let contents = VALID.replace(
+            r#"trigger = "switch home""#,
+            r#"trigger = "already on home""#,
+        );
+        let path = write_with_mode(&contents, 0o600);
+        assert!(load(&path).is_ok());
+        fs::remove_file(&path).ok();
     }
 
     #[test]

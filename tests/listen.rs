@@ -23,7 +23,7 @@ fn test_config(server: String) -> Config {
     Config {
         server,
         topic: "t".to_string(),
-        reply_topic: "t-reply".to_string(),
+        reply_topic: Some("t-reply".to_string()),
         token: Some("tok123".to_string()),
         trigger: "switch home".to_string(),
         home_account: "home@example.net".to_string(),
@@ -223,6 +223,25 @@ fn no_token_sends_no_auth_header() {
     let post = requests.iter().find(|r| r.method == "POST").unwrap();
     assert_eq!(post.authorization, None);
     assert_eq!(post.body.as_deref(), Some("switched to home"));
+}
+
+#[test]
+fn shared_topic_replies_on_topic() {
+    let server = FakeNtfy::start(200, vec![message_line("m1", "switch home")], None);
+    let mut cfg = test_config(server.url());
+    cfg.reply_topic = None;
+    let dir = temp_dir("shared-topic");
+    let bin = write_fake_tailscale(WORK_CURRENT_LIST, 0, "", &dir.join("log"));
+    let sw = Switcher::new(bin);
+    let a = agent();
+    let mut since = Since::Start;
+    let mut on_line = || {};
+
+    listen_once(&a, &cfg, &sw, &mut since, &mut on_line);
+
+    let requests = server.requests();
+    let post = requests.iter().find(|r| r.method == "POST").unwrap();
+    assert_eq!(post.path, "/t");
 }
 
 #[test]
