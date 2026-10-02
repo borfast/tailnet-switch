@@ -23,12 +23,15 @@ so this works while it is on the work tailnet.
    with `trigger`. Exact match only. Other lines and events are ignored.
 4. On a match:
    - Run `tailscale switch --list`. If the current profile (row marked
-     `*`) is `home_account`, do nothing and reply "already on home".
+     `*`) has `home_account` as its account or ID, do nothing and reply "already on home".
    - Else run `tailscale switch <home_account>`.
 5. POST a short result to `<server>/<reply_topic>`: "switched to home",
    "already on home", or "failed: <reason>".
 6. If the connection drops, wait and reconnect. Waits double from 1 s up
-   to 60 s. A message received resets the wait to 1 s.
+   to 60 s. Any line received resets the wait to 1 s. A read idle for
+   90 s (ntfy keepalive is 45 s) ends the stream and reconnects.
+7. On reconnect, add `?since=<last message id>` so a trigger sent while
+   disconnected is not lost. The first connect has no `since`.
 
 ## Config
 
