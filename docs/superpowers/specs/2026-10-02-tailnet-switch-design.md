@@ -1,0 +1,88 @@
+# tailnet-switch design
+
+## Goal
+
+The desktop stays at home. Sometimes it is left on the work tailnet. From
+anywhere, I send an ntfy message, and the desktop switches to the home
+tailnet. The desktop reaches ntfy on the homelab NUC through the home LAN,
+so this works while it is on the work tailnet.
+
+## Constraints
+
+- Rust. Low, steady RAM and CPU use. No async runtime.
+- Runs as my user (systemd user service), not root. This needs
+  `tailscale set --operator=$USER` on each Tailscale profile (done).
+- Root service is the fallback only if the operator setting fails.
+
+## Behaviour
+
+1. Read `~/.config/tailnet-switch/config.toml` once at start.
+2. Open a long GET to `<server>/<topic>/json` with header
+   `Authorization: Bearer <token>`. ntfy sends one JSON object per line.
+3. For each line with `"event": "message"`, compare `message` (trimmed)
+   with `trigger`. Exact match only. Other lines and events are ignored.
+4. On a match:
+   - Run `tailscale switch --list`. If the current profile (row marked
+     `*`) is `home_account`, do nothing and reply "already on home".
+   - Else run `tailscale switch <home_account>`.
+5. POST a short result to `<server>/<reply_topic>`: "switched to home",
+   "already on home", or "failed: <reason>".
+6. If the connection drops, wait and reconnect. Waits double from 1 s up
+   to 60 s. A message received resets the wait to 1 s.
+
+## Config
+
+File mode must be 600. The program refuses to start if group or others
+can read it.
+
+```toml
+server = "http://192.168.1.10:8080"
+topic = "a-long-random-topic-name"
+reply_topic = "a-long-random-topic-name-reply"
+token = "tk_..."             # read on topic, write on reply_topic
+trigger = "switch home"
+home_account = "you@home.example"
+```
+
+All fields are required. Unknown fields are an error.
+
+## Errors
+
+- Config missing, unreadable, wrong mode, or invalid: log and exit 1.
+- HTTP 401 or 403: log and exit 1. Retrying does not help.
+- Other HTTP or network errors: log and retry with the wait above.
+- `tailscale` fails or is not found: log, send "failed" reply, keep
+  listening.
+- Reply POST fails: log only.
+- Logs go to stderr. systemd puts them in the journal.
+
+## Dependencies
+
+`ureq` (blocking HTTP, rustls), `serde`, `serde_json`, `toml`.
+
+## Code layout
+
+- `config.rs`: load and check the config file.
+- `stream.rs`: read ntfy lines and pick out trigger matches.
+- `switcher.rs`: read the current profile and run the switch. The
+  `tailscale` binary path can be set, so tests use a fake script.
+- `main.rs`: the reconnect loop and replies.
+
+## Install
+
+- `cargo build --release`, copy binary to `~/.local/bin/tailnet-switch`.
+- `~/.config/systemd/user/tailnet-switch.service`, `Restart=on-failure`,
+  enabled with `systemctl --user enable --now tailnet-switch`.
+- `loginctl enable-linger $USER` so it runs without a login session.
+
+## Tests
+
+- Config: valid file, missing field, unknown field, wrong mode.
+- Stream: trigger match, near match, non-message events, bad JSON.
+- Switcher: parse `switch --list` output; already-home, switch ok, and
+  switch fail cases with a fake `tailscale` script.
+- Backoff: wait sequence and reset.
+
+## Out of scope
+
+Switching back to work. Tray icon. Other triggers.
