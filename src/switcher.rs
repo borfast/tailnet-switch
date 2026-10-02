@@ -51,6 +51,9 @@ impl Switcher {
             .args(["switch", "--list"])
             .output()
             .map_err(|e| e.to_string())?;
+        if !list_out.status.success() {
+            return Err(command_error(&list_out));
+        }
         let stdout = String::from_utf8_lossy(&list_out.stdout);
         let profiles = parse_list(&stdout);
 
@@ -72,15 +75,18 @@ impl Switcher {
             return Ok(Outcome::Switched);
         }
 
-        let stderr = String::from_utf8_lossy(&switch_out.stderr)
-            .trim()
-            .to_string();
-        if stderr.is_empty() {
-            let code = switch_out.status.code().unwrap_or(-1);
-            Err(format!("exit status {code}"))
-        } else {
-            Err(stderr)
-        }
+        Err(command_error(&switch_out))
+    }
+}
+
+/// Trimmed stderr if there is any, else `exit status <code>`.
+fn command_error(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if stderr.is_empty() {
+        let code = output.status.code().unwrap_or(-1);
+        format!("exit status {code}")
+    } else {
+        stderr
     }
 }
 

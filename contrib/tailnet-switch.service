@@ -6,6 +6,7 @@ Wants=network-online.target
 [Service]
 ExecStart=%h/.local/bin/tailnet-switch
 Restart=on-failure
+RestartPreventExitStatus=1
 RestartSec=30
 MemoryMax=32M
 

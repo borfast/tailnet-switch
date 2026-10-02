@@ -298,22 +298,86 @@ fn reconnect_uses_since() {
 
 #[test]
 fn since_from_event_time() {
-    let lines = vec![
-        open_line("o1", 1790000000),
-        keepalive_line("k1", 1790000000),
-    ];
-    let server = FakeNtfy::start(200, lines, None);
-    let cfg = test_config(server.url());
     let sw = Switcher::new("/nonexistent/tailscale-should-not-run");
     let a = agent();
 
+    // open alone must not set Since::Time: it is sent before cached messages,
+    // so a drop right after it could skip a gap message.
+    let server = FakeNtfy::start(200, vec![open_line("o1", 1790000000)], None);
+    let cfg = test_config(server.url());
     let mut since = Since::Start;
     listen_once(&a, &cfg, &sw, &mut since, &mut || {});
-    assert_eq!(since, Since::Time(1790000000));
+    assert_eq!(since, Since::Start);
 
+    // keepalive does set Since::Time.
+    let server = FakeNtfy::start(200, vec![keepalive_line("k1", 1790000001)], None);
+    let cfg = test_config(server.url());
+    let mut since = Since::Start;
+    listen_once(&a, &cfg, &sw, &mut since, &mut || {});
+    assert_eq!(since, Since::Time(1790000001));
+
+    // an id already seen wins over a later open/keepalive.
+    let server = FakeNtfy::start(
+        200,
+        vec![
+            open_line("o2", 1790000002),
+            keepalive_line("k2", 1790000002),
+        ],
+        None,
+    );
+    let cfg = test_config(server.url());
     let mut since = Since::Id("m1".to_string());
     listen_once(&a, &cfg, &sw, &mut since, &mut || {});
     assert_eq!(since, Since::Id("m1".to_string()));
+}
+
+/// Accepts one connection, writes ntfy response headers then `raw` with no
+/// trailing newline, then keeps the socket open for `keep_open_for` so the
+/// client cannot see this as a clean EOF.
+fn start_oversized_line_server(raw: Vec<u8>, keep_open_for: Duration) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut request_line = String::new();
+        let _ = reader.read_line(&mut request_line);
+        loop {
+            let mut header_line = String::new();
+            if reader.read_line(&mut header_line).unwrap_or(0) == 0 || header_line.trim().is_empty()
+            {
+                break;
+            }
+        }
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(&raw);
+        let _ = stream.flush();
+        thread::sleep(keep_open_for);
+    });
+    addr
+}
+
+#[test]
+fn overlong_line_ends_stream() {
+    let overlong = vec![b'x'; 64 * 1024 + 10];
+    let addr = start_oversized_line_server(overlong, Duration::from_secs(5));
+    let cfg = test_config(format!("http://{addr}"));
+    let sw = Switcher::new("/nonexistent/tailscale-should-not-run");
+    let a = agent_with_body_limit(Duration::from_secs(3));
+    let mut since = Since::Start;
+    let mut on_line = || {};
+
+    let start = Instant::now();
+    let result = listen_once(&a, &cfg, &sw, &mut since, &mut on_line);
+    let elapsed = start.elapsed();
+
+    assert_eq!(result, End::Ended);
+    assert!(elapsed < Duration::from_secs(2), "elapsed = {elapsed:?}");
 }
 
 #[test]

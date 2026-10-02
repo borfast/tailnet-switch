@@ -6,7 +6,8 @@ use serde_json::Value;
 pub enum Line {
     Trigger { id: String },
     Message { id: String },
-    Event { time: i64 },
+    Open { time: i64 },
+    Keepalive { time: i64 },
     Other,
 }
 
@@ -26,14 +27,18 @@ pub fn classify(line: &str, trigger: &str) -> Line {
     match value.get("event").and_then(Value::as_str) {
         Some("message") => {
             let message = value.get("message").and_then(Value::as_str).unwrap_or("");
-            if message.trim() == trigger {
+            if message.trim() == trigger.trim() {
                 Line::Trigger { id: id() }
             } else {
                 Line::Message { id: id() }
             }
         }
-        Some("open") | Some("keepalive") => match value.get("time").and_then(Value::as_i64) {
-            Some(time) => Line::Event { time },
+        Some("open") => match value.get("time").and_then(Value::as_i64) {
+            Some(time) => Line::Open { time },
+            None => Line::Other,
+        },
+        Some("keepalive") => match value.get("time").and_then(Value::as_i64) {
+            Some(time) => Line::Keepalive { time },
             None => Line::Other,
         },
         _ => Line::Other,
@@ -69,6 +74,17 @@ mod tests {
     }
 
     #[test]
+    fn configured_trigger_with_trailing_space_still_matches() {
+        let line = r#"{"id":"a1","event":"message","message":"switch home"}"#;
+        assert_eq!(
+            classify(line, "switch home "),
+            Line::Trigger {
+                id: "a1".to_string()
+            }
+        );
+    }
+
+    #[test]
     fn near_match_is_message() {
         let line1 = r#"{"id":"a1","event":"message","message":"switch home now"}"#;
         assert_eq!(
@@ -89,11 +105,17 @@ mod tests {
 
     #[test]
     fn open_event_gives_time() {
-        let line1 = r#"{"id":"x","time":1790000000,"event":"open"}"#;
-        assert_eq!(classify(line1, TRIGGER), Line::Event { time: 1790000000 });
+        let line = r#"{"id":"x","time":1790000000,"event":"open"}"#;
+        assert_eq!(classify(line, TRIGGER), Line::Open { time: 1790000000 });
+    }
 
-        let line2 = r#"{"id":"x","time":1790000000,"event":"keepalive"}"#;
-        assert_eq!(classify(line2, TRIGGER), Line::Event { time: 1790000000 });
+    #[test]
+    fn keepalive_event_gives_time() {
+        let line = r#"{"id":"x","time":1790000000,"event":"keepalive"}"#;
+        assert_eq!(
+            classify(line, TRIGGER),
+            Line::Keepalive { time: 1790000000 }
+        );
     }
 
     #[test]

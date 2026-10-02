@@ -56,6 +56,32 @@ pub fn write_fake_tailscale(
     script_path
 }
 
+/// Writes a fake `tailscale` script whose `switch --list` step itself fails,
+/// exiting with `list_exit_code` and printing `list_stderr` to stderr.
+#[allow(dead_code)] // only used from tests/switcher.rs, a separate test binary
+pub fn write_fake_tailscale_list_fails(
+    list_exit_code: i32,
+    list_stderr: &str,
+    log_path: &Path,
+) -> PathBuf {
+    let dir = log_path.parent().unwrap();
+    let script_path = dir.join("tailscale");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = --probe ]; then\n\
+         exit 0\n\
+         fi\n\
+         echo \"$@\" >> '{log}'\n\
+         echo '{list_stderr}' >&2\n\
+         exit {list_exit_code}\n",
+        log = log_path.display(),
+    );
+    std::fs::write(&script_path, script).unwrap();
+    std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    wait_until_executable(&script_path);
+    script_path
+}
+
 /// Probe-execs the script (a no-op `--probe` arg) until exec stops racing
 /// ETXTBSY: once our probe succeeds, no later fork can still hold our write fd.
 pub fn wait_until_executable(script_path: &Path) {

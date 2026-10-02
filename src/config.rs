@@ -2,7 +2,8 @@
 
 use serde::Deserialize;
 use std::fmt;
-use std::fs;
+use std::fs::File;
+use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -49,12 +50,15 @@ impl fmt::Display for ConfigError {
 
 /// Reads, checks the mode, and parses the config file at `path`.
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
-    let metadata = fs::metadata(path).map_err(ConfigError::Io)?;
+    let mut file = File::open(path).map_err(ConfigError::Io)?;
+    let metadata = file.metadata().map_err(ConfigError::Io)?;
     let mode = metadata.permissions().mode() & 0o777;
     if mode & 0o077 != 0 {
         return Err(ConfigError::Mode(mode));
     }
-    let contents = fs::read_to_string(path).map_err(ConfigError::Io)?;
+    let mut contents = String::new();
+    file.read_to_string(&mut contents)
+        .map_err(ConfigError::Io)?;
     let mut cfg: Config =
         toml::from_str(&contents).map_err(|e| ConfigError::Parse(e.to_string()))?;
     cfg.server = cfg.server.trim_end_matches('/').to_string();

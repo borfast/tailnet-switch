@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{temp_dir, write_fake_tailscale};
+use common::{temp_dir, write_fake_tailscale, write_fake_tailscale_list_fails};
 use tailnet_switch::switcher::{Outcome, Switcher};
 
 const REAL_LIST: &str = "ID    Tailnet             Account\n\
@@ -85,6 +85,28 @@ fn switch_failure_empty_stderr_reports_status() {
     let outcome = Switcher::new(bin).switch_home("home@example.net");
 
     assert_eq!(outcome, Err("exit status 3".to_string()));
+}
+
+#[test]
+fn list_failure_reports_stderr() {
+    let dir = temp_dir("list-failure");
+    let log_path = dir.join("log");
+    let bin = write_fake_tailscale_list_fails(1, "boom", &log_path);
+
+    let outcome = Switcher::new(bin).switch_home("home@example.net");
+
+    assert_eq!(outcome, Err("boom".to_string()));
+}
+
+#[test]
+fn list_failure_empty_stderr_reports_status() {
+    let dir = temp_dir("list-failure-empty-stderr");
+    let log_path = dir.join("log");
+    let bin = write_fake_tailscale_list_fails(2, "", &log_path);
+
+    let outcome = Switcher::new(bin).switch_home("home@example.net");
+
+    assert_eq!(outcome, Err("exit status 2".to_string()));
 }
 
 #[test]

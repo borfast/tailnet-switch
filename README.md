@@ -71,3 +71,13 @@ The daemon should switch Tailscale profiles and post a reply on
 ```sh
 journalctl --user -u tailnet-switch -f
 ```
+
+## If the service stops and does not restart
+
+A config error or an unauthorised ntfy token (HTTP 401 or 403) makes the
+daemon exit with status 1. systemd will not restart it on that status.
+Check the logs, fix the config file or token, then run:
+
+```sh
+systemctl --user restart tailnet-switch
+```
