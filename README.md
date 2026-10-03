@@ -1,8 +1,16 @@
 # tailnet-switch
 
 A small daemon that listens on an ntfy topic. When it sees a trigger
-message, it runs `tailscale switch` to your home Tailscale profile. It
-replies on a second ntfy topic with the result.
+message, it runs `tailscale switch` to your home Tailscale profile. If
+Tailscale is not running, it starts it with a plain `tailscale up`. It
+replies on ntfy with the result.
+
+Replies: `switched to home`, `already on home`, either one followed by
+`, Tailscale started`, or `failed: <reason>`.
+
+It cannot start Tailscale when it needs a new login or admin approval, or
+when the `tailscaled` service itself is down (that needs root). Then it
+replies `failed`.
 
 It uses no async runtime and holds one long HTTP connection. It
 reconnects with a growing wait if the connection drops.
@@ -36,8 +44,8 @@ Unknown fields are an error.
 
 Without `reply_topic`, replies go to `topic`. Then your phone sees the
 trigger and the reply on one topic. In that case the trigger must not
-look like a reply (`switched to home`, `already on home`, or text that
-starts with `failed:`).
+look like a reply (text that starts with `switched to home`,
+`already on home`, or `failed:`).
 
 Set the file mode to 600. The daemon refuses to start if group or
 others can read it:

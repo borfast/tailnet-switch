@@ -26,8 +26,15 @@ so this works while it is on the work tailnet.
    - Run `tailscale switch --list`. If the current profile (row marked
      `*`) has `home_account` as its account or ID, do nothing and reply "already on home".
    - Else run `tailscale switch <home_account>`.
+   - Then read `BackendState` from `tailscale status --json` (the exit
+     code is ignored if the output parses). `Running`: nothing to do.
+     `NeedsLogin` or `NeedsMachineAuth`: fail, because a bare `up` would
+     wait for a browser login or admin approval. Any other state: run a
+     bare `tailscale up` (no flags, so settings stay unchanged). Kill it
+     after 30 s. If `status` fails (tailscaled down), fail.
 5. POST a short result to `<server>/<reply_topic>`: "switched to home",
-   "already on home", or "failed: <reason>".
+   "already on home", either one followed by ", Tailscale started", or
+   "failed: <reason>".
 6. If the connection drops, wait and reconnect. Waits double from 1 s up
    to 60 s. Any line received resets the wait to 1 s.
 7. Each stream has a 5 minute body limit. Then it closes and reconnects.
@@ -92,7 +99,8 @@ usage and exits 2.
 
 - `config.rs`: load and check the config file.
 - `stream.rs`: read ntfy lines and pick out trigger matches.
-- `switcher.rs`: read the current profile and run the switch. The
+- `switcher.rs`: read the current profile, run the switch, and start
+  Tailscale if needed. The
   `tailscale` binary path can be set, so tests use a fake script.
 - `main.rs`: the reconnect loop and replies.
 

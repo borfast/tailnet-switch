@@ -226,3 +226,22 @@ WantedBy=default.target
 - [ ] **Step 2: Implement.** As in the interfaces above.
 - [ ] **Step 3: Verify.** `cargo test`, `cargo clippy --all-targets -- -D warnings`. Run `init` with a temp `HOME` and piped answers; run it again (exit 1, file unchanged); run with an unknown argument (exit 2).
 - [ ] **Step 4: Commit.**
+
+---
+
+### Task 7: Start Tailscale when it is down (added after Task 6)
+
+**Files:**
+- Modify: `src/switcher.rs`, `src/reply.rs`, `tests/common/mod.rs`, `tests/switcher.rs`, `README.md`
+
+**Interfaces:**
+- `Outcome` becomes `pub struct Outcome { pub switched: bool, pub started: bool }`.
+- `Switcher::with_up_timeout(self, Duration) -> Self`; default 30 s.
+- `switch_home`: switch step as before, then `BackendState` from `status --json` (parse stdout, ignore exit code if it parses, else `command_error`). `Running` → no-op; `NeedsLogin` → `Err("Tailscale needs login")`; `NeedsMachineAuth` → `Err("Tailscale needs machine approval")`; else bare `tailscale up`, killed after the timeout → `Err("tailscale up did not finish within <Duration:?>")`; non-zero → `Err("tailscale up failed: <stderr or exit status>")`.
+- `reply::text`: base `switched to home` / `already on home`, plus `, Tailscale started` when `started`. `is_reply` uses `starts_with` for both bases.
+- Test helper `FakeTailscale { list_output, switch_exit_code, switch_stderr, state: Option<&str>, status_exit_code, up_exit_code, up_stderr, up_sleep_secs }` with `new(list)` (state `Running`) and `write(&log)`; `write_fake_tailscale` wraps it.
+
+- [ ] **Step 1: Tests.** switcher: already home and running → no `up`; switch failure → no `up`; `stopped_after_switch_is_started` (`up` logged after `switch`); `stopped_when_already_home_is_started`; `stopped_status_with_nonzero_exit_still_starts`; `needs_login_fails_without_up`; `needs_machine_auth_fails_without_up`; `tailscaled_down_fails_without_up`; `up_failure_reports_stderr`; `up_that_hangs_times_out` (500 ms timeout, under 3 s). reply: all five texts; every text passes `is_reply`.
+- [ ] **Step 2: Implement.**
+- [ ] **Step 3: Verify.** `cargo test`, clippy, switcher tests 5 times with `--test-threads=16`.
+- [ ] **Step 4: Commit.**
