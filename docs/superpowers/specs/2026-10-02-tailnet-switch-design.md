@@ -119,6 +119,26 @@ usage and exits 2.
   switch fail cases with a fake `tailscale` script.
 - Backoff: wait sequence and reset.
 
+## Risky areas
+
+Take care when you change these. Each one has tests.
+
+1. **Dead connection with no signal** (NAT or Wi-Fi drop): the 5 minute
+   body limit must end the stream even while a read is blocked. Test:
+   `body_limit_ends_stream`.
+2. **Server closes the stream cleanly** (ntfy restart): reconnect with
+   backoff. Do not exit and do not loop fast. Tests:
+   `clean_eof_returns_ended`, `backoff_sequence`, `backoff_reset`.
+3. **Trigger sent while disconnected**: reconnect with `since`. The
+   first connect sends no `since`, so old triggers do not run at start.
+   Tests: `open_event_gives_time`, `reconnect_uses_since`,
+   `since_from_event_time`.
+4. **Token in logs**: the `Debug` output of `Config` must hide the token.
+   Test: `debug_redacts_token`.
+5. **`home_account` not in the profile list** (typo, logged out): reply
+   `failed: profile <name> not found` and do not run `tailscale switch`.
+   Test: `unknown_profile_fails`.
+
 ## Out of scope
 
 Switching back to work. Tray icon. Other triggers.

@@ -15,6 +15,10 @@ replies `failed`.
 It uses no async runtime and holds one long HTTP connection. It
 reconnects with a growing wait if the connection drops.
 
+For the design, the reasons behind it and the risky areas to take care
+with, see
+[docs/superpowers/specs/2026-10-02-tailnet-switch-design.md](docs/superpowers/specs/2026-10-02-tailnet-switch-design.md).
+
 ## Config
 
 The simple way: after you install the binary (see Install), run:
