@@ -1,4 +1,4 @@
-//! Parses `tailscale switch --list` output and switches to the home profile.
+//! Parses `tailscale switch --list` output and switches to a profile.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -34,7 +34,7 @@ pub fn parse_list(out: &str) -> Vec<Profile> {
         .collect()
 }
 
-/// What `switch_home` did: switched profile, and/or started Tailscale.
+/// What `switch_to` did: switched profile, and/or started Tailscale.
 #[derive(Debug, PartialEq)]
 pub struct Outcome {
     pub switched: bool,
@@ -72,27 +72,36 @@ impl Switcher {
         Ok(parse_list(&String::from_utf8_lossy(&out.stdout)))
     }
 
-    /// Switches to `home` unless it is already current, then starts
+    /// Switches to `account` unless it is already current, then starts
     /// Tailscale if it is not running.
-    pub fn switch_home(&self, home: &str) -> Result<Outcome, String> {
-        let switched = self.switch_profile(home)?;
+    pub fn switch_to(&self, account: &str) -> Result<Outcome, String> {
+        let switched = self.switch_profile(account)?;
         let started = self.ensure_running()?;
         Ok(Outcome { switched, started })
     }
 
-    /// Returns false if `home` is already the current profile.
-    fn switch_profile(&self, home: &str) -> Result<bool, String> {
+    /// Returns false if `account` is already the current profile.
+    fn switch_profile(&self, account: &str) -> Result<bool, String> {
         let profiles = self.list()?;
-        let profile = profiles
+        let matches: Vec<&Profile> = profiles
             .iter()
-            .find(|p| p.account == home || p.id == home)
-            .ok_or_else(|| format!("profile {home} not found"))?;
+            .filter(|p| p.account == account || p.id == account)
+            .collect();
+        let profile = match matches.as_slice() {
+            [] => return Err(format!("profile {account} not found")),
+            [one] => one,
+            _ => {
+                return Err(format!(
+                    "profile {account} matches more than one profile, use the profile ID"
+                ));
+            }
+        };
         if profile.current {
             return Ok(false);
         }
 
         let out = Command::new(&self.bin)
-            .args(["switch", home])
+            .args(["switch", account])
             .output()
             .map_err(|e| e.to_string())?;
         if !out.status.success() {

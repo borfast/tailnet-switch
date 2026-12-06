@@ -39,7 +39,7 @@ fn already_home() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale(REAL_LIST, 0, "", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Ok(NOTHING_TO_DO));
     let log = std::fs::read_to_string(&log_path).unwrap_or_default();
@@ -53,7 +53,7 @@ fn switches_when_on_work() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale(WORK_CURRENT_LIST, 0, "", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Ok(SWITCHED_ONLY));
     let log = std::fs::read_to_string(&log_path).unwrap();
@@ -67,7 +67,7 @@ fn match_by_id() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale(WORK_CURRENT_LIST, 0, "", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("c5f6");
+    let outcome = Switcher::new(bin).switch_to("c5f6");
 
     assert_eq!(outcome, Ok(SWITCHED_ONLY));
     let log = std::fs::read_to_string(&log_path).unwrap();
@@ -80,7 +80,7 @@ fn unknown_profile_fails() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale(REAL_LIST, 0, "", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("nobody@x");
+    let outcome = Switcher::new(bin).switch_to("nobody@x");
 
     assert_eq!(outcome, Err("profile nobody@x not found".to_string()));
     let log = std::fs::read_to_string(&log_path).unwrap_or_default();
@@ -93,7 +93,7 @@ fn switch_failure_reports_stderr() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale(WORK_CURRENT_LIST, 1, "boom", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Err("boom".to_string()));
     assert!(!called_up(&log_path));
@@ -105,7 +105,7 @@ fn switch_failure_empty_stderr_reports_status() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale(WORK_CURRENT_LIST, 3, "", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Err("exit status 3".to_string()));
 }
@@ -116,7 +116,7 @@ fn list_failure_reports_stderr() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale_list_fails(1, "boom", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Err("boom".to_string()));
 }
@@ -127,7 +127,7 @@ fn list_failure_empty_stderr_reports_status() {
     let log_path = dir.join("log");
     let bin = write_fake_tailscale_list_fails(2, "", &log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Err("exit status 2".to_string()));
 }
@@ -137,7 +137,7 @@ fn missing_binary_fails() {
     let dir = temp_dir("missing-binary");
     let bin = dir.join("no-such-tailscale");
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert!(outcome.is_err());
 }
@@ -152,7 +152,7 @@ fn stopped_after_switch_is_started() {
     }
     .write(&log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(
         outcome,
@@ -177,7 +177,7 @@ fn stopped_when_already_home_is_started() {
     }
     .write(&log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(
         outcome,
@@ -200,7 +200,7 @@ fn stopped_status_with_nonzero_exit_still_starts() {
     }
     .write(&log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome.map(|o| o.started), Ok(true));
 }
@@ -215,7 +215,7 @@ fn needs_login_fails_without_up() {
     }
     .write(&log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Err("Tailscale needs login".to_string()));
     assert!(!called_up(&log_path));
@@ -231,7 +231,7 @@ fn needs_machine_auth_fails_without_up() {
     }
     .write(&log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Err("Tailscale needs machine approval".to_string()));
     assert!(!called_up(&log_path));
@@ -247,7 +247,7 @@ fn tailscaled_down_fails_without_up() {
     }
     .write(&log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(
         outcome,
@@ -268,7 +268,7 @@ fn up_failure_reports_stderr() {
     }
     .write(&log_path);
 
-    let outcome = Switcher::new(bin).switch_home("home@example.net");
+    let outcome = Switcher::new(bin).switch_to("home@example.net");
 
     assert_eq!(outcome, Err("tailscale up failed: nope".to_string()));
 }
@@ -287,11 +287,40 @@ fn up_that_hangs_times_out() {
 
     let outcome = Switcher::new(bin)
         .with_up_timeout(Duration::from_millis(500))
-        .switch_home("home@example.net");
+        .switch_to("home@example.net");
 
     assert_eq!(
         outcome,
         Err("tailscale up did not finish within 500ms".to_string())
     );
     assert!(started.elapsed() < Duration::from_secs(3));
+}
+
+const SAME_EMAIL_TWICE: &str = "ID    Tailnet             Account\n\
+     5488  vpn.example         me@example.com*\n\
+     c5f6  Example Home Net    me@example.com\n";
+
+#[test]
+fn account_on_two_profiles_fails() {
+    let dir = temp_dir("ambiguous");
+    let log_path = dir.join("log");
+    let bin = write_fake_tailscale(SAME_EMAIL_TWICE, 0, "", &log_path);
+
+    let outcome = Switcher::new(bin).switch_to("me@example.com");
+
+    assert_eq!(
+        outcome,
+        Err("profile me@example.com matches more than one profile, use the profile ID".to_string())
+    );
+    let log = std::fs::read_to_string(&log_path).unwrap_or_default();
+    assert!(!log.lines().any(|l| l == "switch me@example.com"));
+}
+
+#[test]
+fn id_picks_one_of_two_profiles_with_same_email() {
+    let dir = temp_dir("ambiguous-by-id");
+    let log_path = dir.join("log");
+    let bin = write_fake_tailscale(SAME_EMAIL_TWICE, 0, "", &log_path);
+
+    assert_eq!(Switcher::new(bin).switch_to("c5f6"), Ok(SWITCHED_ONLY));
 }

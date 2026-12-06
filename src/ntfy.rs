@@ -136,7 +136,7 @@ pub fn listen_once(
         match classify(&line, &cfg.trigger) {
             Line::Trigger { id } => {
                 *since = Since::Id(id);
-                let text = crate::reply::text(&sw.switch_home(&cfg.home_account));
+                let text = crate::reply::text("home", &sw.switch_to(&cfg.home_account));
                 reply(agent, cfg, &text);
             }
             Line::Message { id } => {
