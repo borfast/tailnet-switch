@@ -151,7 +151,9 @@ built on Ubuntu 24.04. It holds the binary and the service unit file. Then:
 ```sh
 tar -xzf tailnet-switch-v*-x86_64-unknown-linux-gnu.tar.gz
 install -Dm755 tailnet-switch ~/.local/bin/tailnet-switch
-install -Dm644 tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service
+mkdir -p ~/.config/systemd/user
+sed "s|^ExecStart=.*|ExecStart=%h/.local/bin/tailnet-switch|" \
+  tailnet-switch.service > ~/.config/systemd/user/tailnet-switch.service
 ```
 
 **From source.** You need Rust. In a clone of this repo:
@@ -159,25 +161,22 @@ install -Dm644 tailnet-switch.service ~/.config/systemd/user/tailnet-switch.serv
 ```sh
 cargo build --release
 install -Dm755 target/release/tailnet-switch ~/.local/bin/tailnet-switch
-install -Dm644 contrib/tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service
+mkdir -p ~/.config/systemd/user
+sed "s|^ExecStart=.*|ExecStart=%h/.local/bin/tailnet-switch|" \
+  contrib/tailnet-switch.service > ~/.config/systemd/user/tailnet-switch.service
 ```
 
 ### The service
 
-A release download or a source build already installed the unit file
-above. With mise, download it:
+The unit file in `contrib/` runs the mise shim
+(`%h/.local/share/mise/shims/tailnet-switch`), which keeps working after
+upgrades. The release and source steps above install it with `ExecStart`
+changed to `~/.local/bin/tailnet-switch`. With mise, download it as is:
 
 ```sh
 mkdir -p ~/.config/systemd/user
 curl -fsSL -o ~/.config/systemd/user/tailnet-switch.service \
   https://raw.githubusercontent.com/borfast/tailnet-switch/master/contrib/tailnet-switch.service
-```
-
-The unit runs `~/.local/bin/tailnet-switch`. With mise, change its
-`ExecStart` line to the mise shim, which keeps working after upgrades:
-
-```ini
-ExecStart=%h/.local/share/mise/shims/tailnet-switch
 ```
 
 Write the config file first (see Config), then start the service:

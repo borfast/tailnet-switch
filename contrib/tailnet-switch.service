@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=%h/.local/bin/tailnet-switch
+ExecStart=%h/.local/share/mise/shims/tailnet-switch
 Restart=on-failure
 RestartPreventExitStatus=1
 RestartSec=30
