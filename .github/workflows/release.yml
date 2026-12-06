@@ -22,7 +22,10 @@ jobs:
       - name: Build
         run: cargo build --release --locked
       - name: Package
-        run: tar -czf "tailnet-switch-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz" -C target/release tailnet-switch
+        run: |
+          cp contrib/tailnet-switch.service target/release/
+          tar -czf "tailnet-switch-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz" \
+            -C target/release tailnet-switch tailnet-switch.service
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -141,18 +141,17 @@ tailnet-switch = "github:borfast/tailnet-switch"
 tailnet-switch = "latest"
 ```
 
-The binary is then at
-`~/.local/share/mise/installs/tailnet-switch/latest/tailnet-switch`. To get
-a new release, run `mise upgrade tailnet-switch`. mise installs only the
-binary, not the service.
+To get a new release, run `mise upgrade tailnet-switch`. mise installs
+only the binary, not the service.
 
 **From a release.** Download the `.tar.gz` file for Linux x86_64 from the
 [releases page](https://github.com/borfast/tailnet-switch/releases). It is
-built on Ubuntu 24.04. Then:
+built on Ubuntu 24.04. It holds the binary and the service unit file. Then:
 
 ```sh
 tar -xzf tailnet-switch-v*-x86_64-unknown-linux-gnu.tar.gz
 install -Dm755 tailnet-switch ~/.local/bin/tailnet-switch
+install -Dm644 tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service
 ```
 
 **From source.** You need Rust. In a clone of this repo:
@@ -160,11 +159,13 @@ install -Dm755 tailnet-switch ~/.local/bin/tailnet-switch
 ```sh
 cargo build --release
 install -Dm755 target/release/tailnet-switch ~/.local/bin/tailnet-switch
+install -Dm644 contrib/tailnet-switch.service ~/.config/systemd/user/tailnet-switch.service
 ```
 
 ### The service
 
-Install the unit file from `contrib/`:
+A release download or a source build already installed the unit file
+above. With mise, download it:
 
 ```sh
 mkdir -p ~/.config/systemd/user
@@ -172,11 +173,11 @@ curl -fsSL -o ~/.config/systemd/user/tailnet-switch.service \
   https://raw.githubusercontent.com/borfast/tailnet-switch/master/contrib/tailnet-switch.service
 ```
 
-It runs `~/.local/bin/tailnet-switch`. If you installed with mise, change
-its `ExecStart` line to:
+The unit runs `~/.local/bin/tailnet-switch`. With mise, change its
+`ExecStart` line to the mise shim, which keeps working after upgrades:
 
 ```ini
-ExecStart=%h/.local/share/mise/installs/tailnet-switch/latest/tailnet-switch
+ExecStart=%h/.local/share/mise/shims/tailnet-switch
 ```
 
 Write the config file first (see Config), then start the service:
