@@ -2,17 +2,29 @@
 
 use serde_json::Value;
 
+use crate::config::Target;
+
 #[derive(Debug, PartialEq)]
 pub enum Line {
-    Trigger { id: String },
-    Message { id: String },
-    Open { time: i64 },
-    Keepalive { time: i64 },
+    /// `target` is the index of the matched target.
+    Trigger {
+        id: String,
+        target: usize,
+    },
+    Message {
+        id: String,
+    },
+    Open {
+        time: i64,
+    },
+    Keepalive {
+        time: i64,
+    },
     Other,
 }
 
-/// Classifies one ntfy JSON line against the configured trigger phrase.
-pub fn classify(line: &str, trigger: &str) -> Line {
+/// Classifies one ntfy JSON line against the targets' trigger phrases.
+pub fn classify(line: &str, targets: &[Target]) -> Line {
     let Ok(value) = serde_json::from_str::<Value>(line) else {
         return Line::Other;
     };
@@ -27,10 +39,12 @@ pub fn classify(line: &str, trigger: &str) -> Line {
     match value.get("event").and_then(Value::as_str) {
         Some("message") => {
             let message = value.get("message").and_then(Value::as_str).unwrap_or("");
-            if message.trim() == trigger.trim() {
-                Line::Trigger { id: id() }
-            } else {
-                Line::Message { id: id() }
+            match targets
+                .iter()
+                .position(|t| t.trigger.trim() == message.trim())
+            {
+                Some(target) => Line::Trigger { id: id(), target },
+                None => Line::Message { id: id() },
             }
         }
         Some("open") => match value.get("time").and_then(Value::as_i64) {
@@ -49,15 +63,29 @@ pub fn classify(line: &str, trigger: &str) -> Line {
 mod tests {
     use super::*;
 
-    const TRIGGER: &str = "switch home";
+    fn targets() -> Vec<Target> {
+        vec![
+            Target {
+                name: "home".to_string(),
+                account: "me@home".to_string(),
+                trigger: "switch home".to_string(),
+            },
+            Target {
+                name: "work".to_string(),
+                account: "me@work".to_string(),
+                trigger: "go work".to_string(),
+            },
+        ]
+    }
 
     #[test]
     fn trigger_matches() {
         let line = r#"{"id":"a1","event":"message","message":"switch home"}"#;
         assert_eq!(
-            classify(line, TRIGGER),
+            classify(line, &targets()),
             Line::Trigger {
-                id: "a1".to_string()
+                id: "a1".to_string(),
+                target: 0
             }
         );
     }
@@ -66,20 +94,22 @@ mod tests {
     fn trigger_trims_whitespace() {
         let line = "{\"id\":\"a1\",\"event\":\"message\",\"message\":\"  switch home\\n\"}";
         assert_eq!(
-            classify(line, TRIGGER),
+            classify(line, &targets()),
             Line::Trigger {
-                id: "a1".to_string()
+                id: "a1".to_string(),
+                target: 0
             }
         );
     }
 
     #[test]
-    fn configured_trigger_with_trailing_space_still_matches() {
-        let line = r#"{"id":"a1","event":"message","message":"switch home"}"#;
+    fn second_target_matches() {
+        let line = r#"{"id":"b2","event":"message","message":"go work"}"#;
         assert_eq!(
-            classify(line, "switch home "),
+            classify(line, &targets()),
             Line::Trigger {
-                id: "a1".to_string()
+                id: "b2".to_string(),
+                target: 1
             }
         );
     }
@@ -88,7 +118,7 @@ mod tests {
     fn near_match_is_message() {
         let line1 = r#"{"id":"a1","event":"message","message":"switch home now"}"#;
         assert_eq!(
-            classify(line1, TRIGGER),
+            classify(line1, &targets()),
             Line::Message {
                 id: "a1".to_string()
             }
@@ -96,7 +126,7 @@ mod tests {
 
         let line2 = r#"{"id":"a2","event":"message","message":"Switch Home"}"#;
         assert_eq!(
-            classify(line2, TRIGGER),
+            classify(line2, &targets()),
             Line::Message {
                 id: "a2".to_string()
             }
@@ -106,21 +136,21 @@ mod tests {
     #[test]
     fn open_event_gives_time() {
         let line = r#"{"id":"x","time":1790000000,"event":"open"}"#;
-        assert_eq!(classify(line, TRIGGER), Line::Open { time: 1790000000 });
+        assert_eq!(classify(line, &targets()), Line::Open { time: 1790000000 });
     }
 
     #[test]
     fn keepalive_event_gives_time() {
         let line = r#"{"id":"x","time":1790000000,"event":"keepalive"}"#;
         assert_eq!(
-            classify(line, TRIGGER),
+            classify(line, &targets()),
             Line::Keepalive { time: 1790000000 }
         );
     }
 
     #[test]
     fn bad_json_is_other() {
-        assert_eq!(classify("not json", TRIGGER), Line::Other);
-        assert_eq!(classify("", TRIGGER), Line::Other);
+        assert_eq!(classify("not json", &targets()), Line::Other);
+        assert_eq!(classify("", &targets()), Line::Other);
     }
 }

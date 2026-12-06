@@ -133,10 +133,11 @@ pub fn listen_once(
             }
         };
         on_line();
-        match classify(&line, &cfg.trigger) {
-            Line::Trigger { id } => {
+        match classify(&line, &cfg.targets) {
+            Line::Trigger { id, target } => {
                 *since = Since::Id(id);
-                let text = crate::reply::text("home", &sw.switch_to(&cfg.home_account));
+                let t = &cfg.targets[target];
+                let text = crate::reply::text(&t.name, &sw.switch_to(&t.account));
                 reply(agent, cfg, &text);
             }
             Line::Message { id } => {

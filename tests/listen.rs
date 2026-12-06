@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{temp_dir, write_fake_tailscale};
-use tailnet_switch::config::Config;
+use tailnet_switch::config::{Config, Target};
 use tailnet_switch::ntfy::{End, Since, agent, agent_with_body_limit, listen_once};
 use tailnet_switch::switcher::Switcher;
 
@@ -25,8 +25,18 @@ fn test_config(server: String) -> Config {
         topic: "t".to_string(),
         reply_topic: Some("t-reply".to_string()),
         token: Some("tok123".to_string()),
-        trigger: "switch home".to_string(),
-        home_account: "home@example.net".to_string(),
+        targets: vec![
+            Target {
+                name: "home".to_string(),
+                account: "home@example.net".to_string(),
+                trigger: "switch home".to_string(),
+            },
+            Target {
+                name: "work".to_string(),
+                account: "work@example.com".to_string(),
+                trigger: "switch work".to_string(),
+            },
+        ],
     }
 }
 
@@ -200,6 +210,38 @@ fn trigger_switches_and_replies() {
     let post = requests.iter().find(|r| r.method == "POST").unwrap();
     assert_eq!(post.path, "/t-reply");
     assert_eq!(post.body.as_deref(), Some("switched to home"));
+}
+
+#[test]
+fn two_triggers_reply_in_order() {
+    let server = FakeNtfy::start(
+        200,
+        vec![
+            message_line("m1", "switch work"),
+            message_line("m2", "switch home"),
+        ],
+        None,
+    );
+    let cfg = test_config(server.url());
+    let dir = temp_dir("two-triggers");
+    let log_path = dir.join("log");
+    let bin = write_fake_tailscale(WORK_CURRENT_LIST, 0, "", &log_path);
+    let sw = Switcher::new(bin);
+    let mut since = Since::Start;
+
+    listen_once(&agent(), &cfg, &sw, &mut since, &mut || {});
+
+    let bodies: Vec<String> = server
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST")
+        .filter_map(|r| r.body)
+        .collect();
+    assert_eq!(bodies, ["already on work", "switched to home"]);
+    let log = std::fs::read_to_string(&log_path).unwrap();
+    assert!(log.lines().any(|l| l == "switch home@example.net"));
+    assert!(!log.lines().any(|l| l == "switch work@example.com"));
+    assert_eq!(since, Since::Id("m2".to_string()));
 }
 
 #[test]

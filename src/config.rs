@@ -16,8 +16,57 @@ pub struct Config {
     pub reply_topic: Option<String>,
     #[serde(default)]
     pub token: Option<String>,
+    #[serde(rename = "target", default)]
+    pub targets: Vec<Target>,
+}
+
+/// A Tailscale profile to switch to, and the message that triggers it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub name: String,
+    pub account: String,
+    /// Empty in the file means "not set"; `load` fills in the default.
+    #[serde(default)]
     pub trigger: String,
-    pub home_account: String,
+}
+
+/// The trigger used when a target does not set one: `switch <name>`.
+pub fn default_trigger(name: &str) -> String {
+    format!("switch {name}")
+}
+
+/// Checks a target list. `shared_topic` is true when replies go to the trigger topic.
+pub fn validate_targets(targets: &[Target], shared_topic: bool) -> Result<(), String> {
+    if targets.is_empty() {
+        return Err("no [[target]] in the config".to_string());
+    }
+    for (i, t) in targets.iter().enumerate() {
+        let name = t.name.trim();
+        if name.is_empty() {
+            return Err(format!("target {}: name is empty", i + 1));
+        }
+        if t.account.trim().is_empty() {
+            return Err(format!("target {name}: account is empty"));
+        }
+        if shared_topic && crate::reply::is_reply(t.trigger.trim()) {
+            return Err(format!(
+                "target {name}: trigger looks like a reply, and replies go to the same topic"
+            ));
+        }
+        for other in &targets[..i] {
+            if other.name.trim() == name {
+                return Err(format!("two targets are named {name}"));
+            }
+            if other.trigger.trim() == t.trigger.trim() {
+                return Err(format!(
+                    "targets {} and {name} have the same trigger",
+                    other.name.trim()
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl fmt::Debug for Config {
@@ -27,8 +76,7 @@ impl fmt::Debug for Config {
             .field("topic", &self.topic)
             .field("reply_topic", &self.reply_topic())
             .field("token", &"<redacted>")
-            .field("trigger", &self.trigger)
-            .field("home_account", &self.home_account)
+            .field("targets", &self.targets)
             .finish()
     }
 }
@@ -57,6 +105,9 @@ impl fmt::Display for ConfigError {
     }
 }
 
+const OLD_FORMAT: &str = "the config format changed in 0.2.0: replace trigger and \
+     home_account with [[target]] blocks (see the README)";
+
 /// Reads, checks the mode, and parses the config file at `path`.
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let mut file = File::open(path).map_err(ConfigError::Io)?;
@@ -68,14 +119,22 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let mut contents = String::new();
     file.read_to_string(&mut contents)
         .map_err(ConfigError::Io)?;
-    let mut cfg: Config =
-        toml::from_str(&contents).map_err(|e| ConfigError::Parse(e.to_string()))?;
-    cfg.server = cfg.server.trim_end_matches('/').to_string();
-    if cfg.reply_topic() == cfg.topic && crate::reply::is_reply(cfg.trigger.trim()) {
-        return Err(ConfigError::Parse(
-            "trigger looks like a reply, and replies go to the same topic".to_string(),
-        ));
+    let parse = |e: &dyn fmt::Display| ConfigError::Parse(e.to_string());
+    let table: toml::Table = toml::from_str(&contents).map_err(|e| parse(&e))?;
+    if table.contains_key("trigger") || table.contains_key("home_account") {
+        return Err(parse(&OLD_FORMAT));
     }
+    let mut cfg: Config = table.try_into().map_err(|e| parse(&e))?;
+    cfg.server = cfg.server.trim_end_matches('/').to_string();
+    for t in &mut cfg.targets {
+        t.name = t.name.trim().to_string();
+        t.account = t.account.trim().to_string();
+        t.trigger = match t.trigger.trim() {
+            "" => default_trigger(&t.name),
+            trigger => trigger.to_string(),
+        };
+    }
+    validate_targets(&cfg.targets, cfg.reply_topic() == cfg.topic).map_err(|e| parse(&e))?;
     Ok(cfg)
 }
 
@@ -121,43 +180,110 @@ mod tests {
         topic = "a-topic"
         reply_topic = "a-topic-reply"
         token = "tk_secret"
-        trigger = "switch home"
-        home_account = "me@home.example"
+
+        [[target]]
+        name = "home"
+        account = "me@home.example"
+
+        [[target]]
+        name = "work"
+        account = "me@work.example"
+        trigger = " go work "
     "#;
+
+    fn load_str(contents: &str) -> Result<Config, ConfigError> {
+        let path = write_with_mode(contents, 0o600);
+        let result = load(&path);
+        fs::remove_file(&path).ok();
+        result
+    }
+
+    fn assert_parse_error(contents: &str) -> String {
+        match load_str(contents) {
+            Err(ConfigError::Parse(msg)) => msg,
+            other => panic!("expected a parse error, got {other:?}"),
+        }
+    }
 
     #[test]
     fn valid_file_loads() {
-        let path = write_with_mode(VALID, 0o600);
-        let cfg = load(&path).unwrap();
-        assert_eq!(cfg.trigger, "switch home");
-        fs::remove_file(&path).ok();
+        let cfg = load_str(VALID).unwrap();
+        assert_eq!(cfg.targets.len(), 2);
+        assert_eq!(cfg.targets[0].name, "home");
+        assert_eq!(cfg.targets[0].account, "me@home.example");
+        assert_eq!(cfg.targets[0].trigger, "switch home");
+        assert_eq!(cfg.targets[1].trigger, "go work");
     }
 
     #[test]
     fn server_trailing_slash_trimmed() {
         let contents = VALID.replace(r#"server = "http://h:80""#, r#"server = "http://h:80/""#);
-        let path = write_with_mode(&contents, 0o600);
-        let cfg = load(&path).unwrap();
-        assert_eq!(cfg.server, "http://h:80");
-        fs::remove_file(&path).ok();
+        assert_eq!(load_str(&contents).unwrap().server, "http://h:80");
     }
 
     #[test]
     fn missing_field_fails() {
-        let contents = VALID.replace(r#"home_account = "me@home.example""#, "");
-        let path = write_with_mode(&contents, 0o600);
-        let result = load(&path);
-        assert!(matches!(result, Err(ConfigError::Parse(_))));
-        fs::remove_file(&path).ok();
+        assert_parse_error(&VALID.replace(r#"account = "me@work.example""#, ""));
     }
 
     #[test]
     fn unknown_field_fails() {
-        let contents = format!("{VALID}\nfoo = 1\n");
-        let path = write_with_mode(&contents, 0o600);
-        let result = load(&path);
-        assert!(matches!(result, Err(ConfigError::Parse(_))));
-        fs::remove_file(&path).ok();
+        assert_parse_error(&VALID.replace("token =", "foo = 1\ntoken ="));
+    }
+
+    #[test]
+    fn unknown_target_field_fails() {
+        assert_parse_error(&VALID.replace(r#"name = "work""#, "name = \"work\"\nfoo = 1"));
+    }
+
+    #[test]
+    fn no_target_fails() {
+        let contents = r#"
+            server = "http://h:80"
+            topic = "a-topic"
+        "#;
+        assert_parse_error(contents);
+    }
+
+    #[test]
+    fn empty_name_fails() {
+        assert_parse_error(&VALID.replace(r#"name = "work""#, r#"name = "  ""#));
+    }
+
+    #[test]
+    fn empty_account_fails() {
+        assert_parse_error(&VALID.replace(r#"account = "me@work.example""#, r#"account = """#));
+    }
+
+    #[test]
+    fn duplicate_name_fails() {
+        assert_parse_error(&VALID.replace(r#"name = "work""#, r#"name = "home""#));
+    }
+
+    #[test]
+    fn duplicate_trigger_after_trim_fails() {
+        assert_parse_error(
+            &VALID.replace(r#"trigger = " go work ""#, r#"trigger = "switch home ""#),
+        );
+    }
+
+    #[test]
+    fn default_trigger_clashes_with_explicit_fails() {
+        assert_parse_error(
+            &VALID.replace(r#"trigger = " go work ""#, r#"trigger = "switch home""#),
+        );
+    }
+
+    #[test]
+    fn old_format_fails_with_hint() {
+        let old = r#"
+            server = "http://h:80"
+            topic = "a-topic"
+            trigger = "switch home"
+            home_account = "me@home.example"
+        "#;
+        let msg = assert_parse_error(old);
+        assert!(msg.contains("README"), "{msg}");
     }
 
     #[test]
@@ -178,65 +304,43 @@ mod tests {
     #[test]
     fn reply_topic_defaults_to_topic() {
         let contents = VALID.replace(r#"reply_topic = "a-topic-reply""#, "");
-        let path = write_with_mode(&contents, 0o600);
-        let cfg = load(&path).unwrap();
-        assert_eq!(cfg.reply_topic(), "a-topic");
-        fs::remove_file(&path).ok();
+        assert_eq!(load_str(&contents).unwrap().reply_topic(), "a-topic");
     }
 
     #[test]
     fn reply_topic_when_set() {
-        let path = write_with_mode(VALID, 0o600);
-        let cfg = load(&path).unwrap();
-        assert_eq!(cfg.reply_topic(), "a-topic-reply");
-        fs::remove_file(&path).ok();
+        assert_eq!(load_str(VALID).unwrap().reply_topic(), "a-topic-reply");
     }
 
     #[test]
     fn trigger_like_reply_on_shared_topic_fails() {
-        for trigger in ["switched to home", "already on home", "failed: x"] {
+        for trigger in ["switched to x", "already on x", "failed: x"] {
             let contents = VALID
                 .replace(r#"reply_topic = "a-topic-reply""#, "")
                 .replace(
-                    r#"trigger = "switch home""#,
+                    r#"trigger = " go work ""#,
                     &format!("trigger = \"{trigger}\""),
                 );
-            let path = write_with_mode(&contents, 0o600);
-            assert!(
-                matches!(load(&path), Err(ConfigError::Parse(_))),
-                "{trigger}"
-            );
-            fs::remove_file(&path).ok();
+            assert_parse_error(&contents);
         }
     }
 
     #[test]
     fn trigger_like_reply_on_own_reply_topic_is_fine() {
-        let contents = VALID.replace(
-            r#"trigger = "switch home""#,
-            r#"trigger = "already on home""#,
-        );
-        let path = write_with_mode(&contents, 0o600);
-        assert!(load(&path).is_ok());
-        fs::remove_file(&path).ok();
+        let contents = VALID.replace(r#"trigger = " go work ""#, r#"trigger = "already on home""#);
+        assert!(load_str(&contents).is_ok());
     }
 
     #[test]
     fn token_is_optional() {
         let contents = VALID.replace(r#"token = "tk_secret""#, "");
-        let path = write_with_mode(&contents, 0o600);
-        let cfg = load(&path).unwrap();
-        assert_eq!(cfg.token, None);
-        fs::remove_file(&path).ok();
+        assert_eq!(load_str(&contents).unwrap().token, None);
     }
 
     #[test]
     fn debug_redacts_token() {
-        let path = write_with_mode(VALID, 0o600);
-        let cfg = load(&path).unwrap();
-        let debug = format!("{cfg:?}");
+        let debug = format!("{:?}", load_str(VALID).unwrap());
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("tk_secret"));
-        fs::remove_file(&path).ok();
     }
 }

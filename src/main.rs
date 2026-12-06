@@ -94,9 +94,12 @@ fn daemon() {
         }
     };
 
+    let names: Vec<&str> = cfg.targets.iter().map(|t| t.name.as_str()).collect();
     eprintln!(
-        "tailnet-switch: listening on {} topic {}",
-        cfg.server, cfg.topic
+        "tailnet-switch: listening on {} topic {}, targets: {}",
+        cfg.server,
+        cfg.topic,
+        names.join(", ")
     );
     if cfg.token.is_none() {
         eprintln!("tailnet-switch: no token set, using topic name only");

@@ -29,10 +29,12 @@ pub fn render(a: &Answers) -> String {
         text += &format!("token = {}\n", q(token));
     }
     text += &format!(
-        "trigger = {}\nhome_account = {}\n",
-        q(&a.trigger),
+        "\n[[target]]\nname = \"home\"\naccount = {}\n",
         q(&a.home_account)
     );
+    if a.trigger != crate::config::default_trigger("home") {
+        text += &format!("trigger = {}\n", q(&a.trigger));
+    }
     text
 }
 
@@ -286,7 +288,7 @@ mod tests {
         assert_eq!(cfg.topic, "t \"q\"");
         assert_eq!(cfg.reply_topic.as_deref(), Some("r"));
         assert_eq!(cfg.token.as_deref(), Some("tk"));
-        assert_eq!(cfg.home_account, "me@home");
+        assert_eq!(cfg.targets[0].account, "me@home");
     }
 
     #[test]
