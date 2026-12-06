@@ -5,6 +5,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+use crate::config::{Target, default_trigger};
 use crate::reply;
 use crate::switcher::Profile;
 
@@ -14,8 +15,7 @@ pub struct Answers {
     pub topic: String,
     pub reply_topic: Option<String>,
     pub token: Option<String>,
-    pub trigger: String,
-    pub home_account: String,
+    pub targets: Vec<Target>,
 }
 
 /// The config file text for `a`. Unset optional fields are left out.
@@ -28,12 +28,15 @@ pub fn render(a: &Answers) -> String {
     if let Some(token) = &a.token {
         text += &format!("token = {}\n", q(token));
     }
-    text += &format!(
-        "\n[[target]]\nname = \"home\"\naccount = {}\n",
-        q(&a.home_account)
-    );
-    if a.trigger != crate::config::default_trigger("home") {
-        text += &format!("trigger = {}\n", q(&a.trigger));
+    for t in &a.targets {
+        text += &format!(
+            "\n[[target]]\nname = {}\naccount = {}\n",
+            q(&t.name),
+            q(&t.account)
+        );
+        if t.trigger != default_trigger(&t.name) {
+            text += &format!("trigger = {}\n", q(&t.trigger));
+        }
     }
     text
 }
@@ -66,26 +69,59 @@ pub fn ask(
     let token = prompt(input, out, "ntfy token (empty = no login)", Some(""))?;
     let token = (!token.is_empty()).then_some(token);
 
-    let trigger = loop {
-        let t = prompt(input, out, "Trigger message", Some("switch home"))?;
-        if reply_topic.is_some() || !reply::is_reply(&t) {
-            break t;
+    let shared_topic = reply_topic.is_none();
+    let mut targets = Vec::new();
+    loop {
+        targets.push(ask_target(input, out, profiles, &targets, shared_topic)?);
+        let more = prompt(input, out, "Add another target? [y/N]", Some(""))?;
+        if !matches!(more.to_lowercase().as_str(), "y" | "yes") {
+            break;
         }
-        say(
-            out,
-            "That looks like a reply message. Pick another trigger.",
-        )?;
-    };
-
-    let home_account = pick_profile(input, out, profiles)?;
+    }
 
     Ok(Answers {
         server,
         topic,
         reply_topic,
         token,
+        targets,
+    })
+}
+
+/// Asks for one target. Rejects a name or trigger that `done` already uses.
+fn ask_target(
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    profiles: &[Profile],
+    done: &[Target],
+    shared_topic: bool,
+) -> Result<Target, String> {
+    let default_name = done.is_empty().then_some("home");
+    let name = loop {
+        let n = prompt(input, out, "Target name", default_name)?;
+        if !done.iter().any(|t| t.name == n) {
+            break n;
+        }
+        say(out, "That name is already used.")?;
+    };
+    let trigger = loop {
+        let t = prompt(input, out, "Trigger message", Some(&default_trigger(&name)))?;
+        if done.iter().any(|d| d.trigger == t) {
+            say(out, "That trigger is already used.")?;
+        } else if shared_topic && reply::is_reply(&t) {
+            say(
+                out,
+                "That looks like a reply message. Pick another trigger.",
+            )?;
+        } else {
+            break t;
+        }
+    };
+    let account = pick_profile(input, out, profiles, &name)?;
+    Ok(Target {
+        name,
+        account,
         trigger,
-        home_account,
     })
 }
 
@@ -93,24 +129,33 @@ fn pick_profile(
     input: &mut dyn BufRead,
     out: &mut dyn Write,
     profiles: &[Profile],
+    name: &str,
 ) -> Result<String, String> {
     if profiles.is_empty() {
-        return prompt(
-            input,
-            out,
-            "Home Tailscale account (email or profile ID)",
-            None,
-        );
+        let question = format!("Tailscale account for {name} (email or profile ID)");
+        return prompt(input, out, &question, None);
     }
     say(out, "Tailscale profiles:")?;
     for (i, p) in profiles.iter().enumerate() {
         say(out, &format!("  {}) {} ({})", i + 1, p.account, p.id))?;
     }
     loop {
-        let n = prompt(input, out, "Number of your home profile", None)?;
+        let n = prompt(
+            input,
+            out,
+            &format!("Number of the profile for {name}"),
+            None,
+        )?;
         match n.parse::<usize>() {
             Ok(i) if (1..=profiles.len()).contains(&i) => {
-                return Ok(profiles[i - 1].account.clone());
+                let p = &profiles[i - 1];
+                // An email on two profiles cannot pick one, so save the ID.
+                let shared = profiles.iter().filter(|o| o.account == p.account).count() > 1;
+                return Ok(if shared {
+                    p.id.clone()
+                } else {
+                    p.account.clone()
+                });
             }
             _ => say(out, &format!("Type a number from 1 to {}.", profiles.len()))?,
         }
@@ -178,13 +223,14 @@ pub fn test_command(a: &Answers) -> String {
     } else {
         ""
     };
-    format!("curl {auth}-d {:?} {}/{}", a.trigger, a.server, a.topic)
+    let trigger = a.targets.first().map_or("", |t| t.trigger.as_str());
+    format!("curl {auth}-d {trigger:?} {}/{}", a.server, a.topic)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use crate::config::{Config, Target};
     use std::io::Cursor;
     use std::os::unix::fs::PermissionsExt;
 
@@ -209,9 +255,21 @@ mod tests {
         (result, String::from_utf8(out).unwrap())
     }
 
+    fn target(name: &str, trigger: &str, account: &str) -> Target {
+        Target {
+            name: name.to_string(),
+            trigger: trigger.to_string(),
+            account: account.to_string(),
+        }
+    }
+
+    // After the four server questions: name, trigger, profile, "add another".
+    const ONE_HOME: &str = "\n\n2\n\n";
+
     #[test]
     fn defaults_are_used_for_empty_answers() {
-        let (result, _) = run_ask("https://ntfy.example.com/\n\n\n\n\n2\n", &profiles());
+        let input = format!("https://ntfy.example.com/\n\n\n\n{ONE_HOME}");
+        let (result, _) = run_ask(&input, &profiles());
         assert_eq!(
             result.unwrap(),
             Answers {
@@ -219,59 +277,120 @@ mod tests {
                 topic: "tailnet-switch-abc123".to_string(),
                 reply_topic: None,
                 token: None,
-                trigger: "switch home".to_string(),
-                home_account: "home@example.net".to_string(),
+                targets: vec![target("home", "switch home", "home@example.net")],
             }
         );
     }
 
     #[test]
     fn all_answers_given() {
-        let input = "http://h:80\nmy-topic\nmy-reply\ntk_1\ngo home\n1\n";
+        let input = "http://h:80\nmy-topic\nmy-reply\ntk_1\nlab\ngo lab\n1\n\n";
         let a = run_ask(input, &profiles()).0.unwrap();
         assert_eq!(a.topic, "my-topic");
         assert_eq!(a.reply_topic.as_deref(), Some("my-reply"));
         assert_eq!(a.token.as_deref(), Some("tk_1"));
-        assert_eq!(a.trigger, "go home");
-        assert_eq!(a.home_account, "work@example.com");
+        assert_eq!(a.targets, vec![target("lab", "go lab", "work@example.com")]);
+    }
+
+    #[test]
+    fn two_targets() {
+        let input = "http://h\n\n\n\n\n\n2\ny\nwork\n\n1\nn\n";
+        let a = run_ask(input, &profiles()).0.unwrap();
+        assert_eq!(
+            a.targets,
+            vec![
+                target("home", "switch home", "home@example.net"),
+                target("work", "switch work", "work@example.com"),
+            ]
+        );
+    }
+
+    #[test]
+    fn second_name_has_no_default() {
+        let input = "http://h\n\n\n\n\n\n2\nY\n\nwork\n\n1\n\n";
+        let (result, out) = run_ask(input, &profiles());
+        assert_eq!(result.unwrap().targets[1].name, "work");
+        assert_eq!(out.matches("Target name [home]: ").count(), 1);
+    }
+
+    #[test]
+    fn duplicate_name_asks_again() {
+        let input = "http://h\n\n\n\n\n\n2\nyes\nhome\nwork\n\n1\n\n";
+        let (result, out) = run_ask(input, &profiles());
+        assert_eq!(result.unwrap().targets[1].name, "work");
+        assert!(out.contains("That name is already used."));
+    }
+
+    #[test]
+    fn duplicate_trigger_asks_again() {
+        let input = "http://h\n\n\n\n\n\n2\ny\nwork\nswitch home \n\n1\n\n";
+        let (result, out) = run_ask(input, &profiles());
+        assert_eq!(result.unwrap().targets[1].trigger, "switch work");
+        assert!(out.contains("That trigger is already used."));
+    }
+
+    #[test]
+    fn email_on_two_profiles_saves_id() {
+        let same = vec![
+            Profile {
+                id: "5488".to_string(),
+                account: "me@example.com".to_string(),
+                current: true,
+            },
+            Profile {
+                id: "c5f6".to_string(),
+                account: "me@example.com".to_string(),
+                current: false,
+            },
+        ];
+        let a = run_ask(&format!("http://h\n\n\n\n{ONE_HOME}"), &same)
+            .0
+            .unwrap();
+        assert_eq!(a.targets[0].account, "c5f6");
     }
 
     #[test]
     fn reply_topic_equal_to_topic_is_left_out() {
-        let a = run_ask("http://h\nt\nt\n\n\n1\n", &profiles()).0.unwrap();
+        let a = run_ask(&format!("http://h\nt\nt\n\n{ONE_HOME}"), &profiles())
+            .0
+            .unwrap();
         assert_eq!(a.reply_topic, None);
     }
 
     #[test]
     fn bad_server_url_asks_again() {
-        let (result, out) = run_ask("ntfy.example.com\nhttps://ok\n\n\n\n\n1\n", &profiles());
+        let input = format!("ntfy.example.com\nhttps://ok\n\n\n\n{ONE_HOME}");
+        let (result, out) = run_ask(&input, &profiles());
         assert_eq!(result.unwrap().server, "https://ok");
         assert!(out.contains("must start with http://"));
     }
 
     #[test]
     fn bad_profile_number_asks_again() {
-        let (result, out) = run_ask("http://h\n\n\n\n\n0\nx\n2\n", &profiles());
-        assert_eq!(result.unwrap().home_account, "home@example.net");
+        let (result, out) = run_ask("http://h\n\n\n\n\n\n0\nx\n2\n\n", &profiles());
+        assert_eq!(result.unwrap().targets[0].account, "home@example.net");
         assert!(out.contains("Type a number from 1 to 2."));
     }
 
     #[test]
     fn trigger_like_reply_on_shared_topic_asks_again() {
-        let (result, out) = run_ask("http://h\n\n\n\nalready on home\nswitch\n1\n", &profiles());
-        assert_eq!(result.unwrap().trigger, "switch");
+        let input = "http://h\n\n\n\n\nalready on home\nswitch\n1\n\n";
+        let (result, out) = run_ask(input, &profiles());
+        assert_eq!(result.unwrap().targets[0].trigger, "switch");
         assert!(out.contains("looks like a reply"));
     }
 
     #[test]
     fn no_profiles_asks_for_account() {
-        let a = run_ask("http://h\n\n\n\n\nme@home\n", &[]).0.unwrap();
-        assert_eq!(a.home_account, "me@home");
+        let (result, out) = run_ask("http://h\n\n\n\n\n\nme@home\n\n", &[]);
+        assert_eq!(result.unwrap().targets[0].account, "me@home");
+        assert!(out.contains("Tailscale account for home"));
     }
 
     #[test]
     fn input_ending_early_fails() {
         assert!(run_ask("http://h\n", &profiles()).0.is_err());
+        assert!(run_ask("http://h\n\n\n\n\n\n2\n", &profiles()).0.is_err());
     }
 
     #[test]
@@ -281,19 +400,42 @@ mod tests {
             topic: "t \"q\"".to_string(),
             reply_topic: Some("r".to_string()),
             token: Some("tk".to_string()),
-            trigger: "switch home".to_string(),
-            home_account: "me@home".to_string(),
+            targets: vec![
+                target("home", "switch home", "me@home"),
+                target("work", "go work", "me@work"),
+            ],
         };
         let cfg: Config = toml::from_str(&render(&a)).unwrap();
         assert_eq!(cfg.topic, "t \"q\"");
         assert_eq!(cfg.reply_topic.as_deref(), Some("r"));
         assert_eq!(cfg.token.as_deref(), Some("tk"));
-        assert_eq!(cfg.targets[0].account, "me@home");
+        assert_eq!(cfg.targets.len(), 2);
+        assert_eq!(cfg.targets[1].account, "me@work");
+        assert_eq!(cfg.targets[1].trigger, "go work");
+    }
+
+    #[test]
+    fn render_writes_trigger_only_when_not_default() {
+        let a = Answers {
+            server: "https://h".to_string(),
+            topic: "t".to_string(),
+            reply_topic: None,
+            token: None,
+            targets: vec![
+                target("home", "switch home", "me@home"),
+                target("work", "go work", "me@work"),
+            ],
+        };
+        let text = render(&a);
+        assert_eq!(text.matches("trigger = \"go work\"").count(), 1);
+        assert!(!text.contains("switch home"));
     }
 
     #[test]
     fn render_leaves_out_unset_fields() {
-        let a = run_ask("http://h\n\n\n\n\n1\n", &profiles()).0.unwrap();
+        let a = run_ask(&format!("http://h\n\n\n\n{ONE_HOME}"), &profiles())
+            .0
+            .unwrap();
         let text = render(&a);
         assert!(!text.contains("reply_topic"));
         assert!(!text.contains("token"));
@@ -301,7 +443,9 @@ mod tests {
 
     #[test]
     fn test_command_hides_token() {
-        let mut a = run_ask("http://h\nt\n\n\n\n1\n", &profiles()).0.unwrap();
+        let mut a = run_ask(&format!("http://h\nt\n\n\n{ONE_HOME}"), &profiles())
+            .0
+            .unwrap();
         assert_eq!(test_command(&a), "curl -d \"switch home\" http://h/t");
         a.token = Some("tk_secret".to_string());
         let cmd = test_command(&a);
