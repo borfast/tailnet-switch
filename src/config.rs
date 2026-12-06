@@ -268,6 +268,17 @@ mod tests {
     }
 
     #[test]
+    fn trigger_equal_to_later_default_fails() {
+        let contents = VALID
+            .replace(
+                r#"account = "me@home.example""#,
+                "account = \"me@home.example\"\ntrigger = \"switch work\"",
+            )
+            .replace(r#"trigger = " go work ""#, "");
+        assert_parse_error(&contents);
+    }
+
+    #[test]
     fn default_trigger_clashes_with_explicit_fails() {
         assert_parse_error(
             &VALID.replace(r#"trigger = " go work ""#, r#"trigger = "switch home""#),

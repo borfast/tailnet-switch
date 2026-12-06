@@ -64,8 +64,13 @@ pub fn ask(
 
     let default_topic = format!("tailnet-switch-{suffix}");
     let topic = prompt(input, out, "Topic", Some(&default_topic))?;
-    let reply_topic = prompt(input, out, "Reply topic (empty = same as topic)", Some(""))?;
-    let reply_topic = (!reply_topic.is_empty() && reply_topic != topic).then_some(reply_topic);
+    let reply_topic = prompt(
+        input,
+        out,
+        "Reply topic (type the topic again to use one topic)",
+        Some(&format!("{topic}-reply")),
+    )?;
+    let reply_topic = (reply_topic != topic).then_some(reply_topic);
     let token = prompt(input, out, "ntfy token (empty = no login)", Some(""))?;
     let token = (!token.is_empty()).then_some(token);
 
@@ -275,7 +280,7 @@ mod tests {
             Answers {
                 server: "https://ntfy.example.com".to_string(),
                 topic: "tailnet-switch-abc123".to_string(),
-                reply_topic: None,
+                reply_topic: Some("tailnet-switch-abc123-reply".to_string()),
                 token: None,
                 targets: vec![target("home", "switch home", "home@example.net")],
             }
@@ -350,6 +355,32 @@ mod tests {
     }
 
     #[test]
+    fn reply_like_trigger_allowed_with_default_reply_topic() {
+        let input = "http://h\n\n\n\n\nalready on home\n1\n\n";
+        let a = run_ask(input, &profiles()).0.unwrap();
+        assert_eq!(a.targets[0].trigger, "already on home");
+    }
+
+    #[test]
+    fn init_answers_load_as_config() {
+        let inputs = [
+            format!("http://h\n\n\n\n{ONE_HOME}"),
+            format!("http://h\nt\nt\ntk\n{ONE_HOME}"),
+            "http://h\nt\nt\n\n\n\n2\ny\nwork\nswitch home\n\n1\ny\nlab\n go lab \n1\n\n"
+                .to_string(),
+        ];
+        for (i, input) in inputs.iter().enumerate() {
+            let a = run_ask(input, &profiles()).0.unwrap();
+            let dir = std::env::temp_dir().join(format!("ts-init-load-{}-{i}", std::process::id()));
+            let path = dir.join("config.toml");
+            write_new(&path, &render(&a)).unwrap();
+            let cfg = crate::config::load(&path);
+            fs::remove_dir_all(&dir).ok();
+            assert_eq!(cfg.unwrap().targets, a.targets, "input {i}");
+        }
+    }
+
+    #[test]
     fn reply_topic_equal_to_topic_is_left_out() {
         let a = run_ask(&format!("http://h\nt\nt\n\n{ONE_HOME}"), &profiles())
             .0
@@ -374,7 +405,7 @@ mod tests {
 
     #[test]
     fn trigger_like_reply_on_shared_topic_asks_again() {
-        let input = "http://h\n\n\n\n\nalready on home\nswitch\n1\n\n";
+        let input = "http://h\nt\nt\n\n\nalready on home\nswitch\n1\n\n";
         let (result, out) = run_ask(input, &profiles());
         assert_eq!(result.unwrap().targets[0].trigger, "switch");
         assert!(out.contains("looks like a reply"));
@@ -433,7 +464,7 @@ mod tests {
 
     #[test]
     fn render_leaves_out_unset_fields() {
-        let a = run_ask(&format!("http://h\n\n\n\n{ONE_HOME}"), &profiles())
+        let a = run_ask(&format!("http://h\nt\nt\n\n{ONE_HOME}"), &profiles())
             .0
             .unwrap();
         let text = render(&a);

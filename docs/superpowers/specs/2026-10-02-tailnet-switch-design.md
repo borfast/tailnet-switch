@@ -91,7 +91,8 @@ fields are an error.
 
 `tailnet-switch init` asks for each setting on the terminal and writes the
 config file. Defaults: topic `tailnet-switch-<12 random hex chars>`, reply
-topic = topic, no token. Then it asks for targets in a loop: name
+topic `<topic>-reply` (typing the topic again gives one shared topic), no
+token. Then it asks for targets in a loop: name
 (default `home` for the first), trigger (default `switch <name>`) and
 profile, then "Add another target? [y/N]". It lists profiles from
 `tailscale switch --list` and asks for a number; if that fails, it asks
@@ -158,7 +159,7 @@ Take care when you change these. Each one has tests.
 4. **Token in logs**: the `Debug` output of `Config` must hide the token.
    Test: `debug_redacts_token`.
 5. **A target's `account` not in the profile list** (typo, logged out): reply
-   `failed: profile <name> not found` and do not run `tailscale switch`.
+   `failed: profile <account> not found` and do not run `tailscale switch`.
    Test: `unknown_profile_fails`.
 
 ## Out of scope

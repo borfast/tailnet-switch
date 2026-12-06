@@ -313,7 +313,8 @@ fn account_on_two_profiles_fails() {
         Err("profile me@example.com matches more than one profile, use the profile ID".to_string())
     );
     let log = std::fs::read_to_string(&log_path).unwrap_or_default();
-    assert!(!log.lines().any(|l| l == "switch me@example.com"));
+    let switches: Vec<&str> = log.lines().filter(|l| l.starts_with("switch")).collect();
+    assert_eq!(switches, ["switch --list"]);
 }
 
 #[test]
