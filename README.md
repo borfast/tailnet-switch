@@ -1,11 +1,12 @@
 # tailnet-switch
 
-A small daemon that listens on an ntfy topic. When it sees a trigger
-message, it runs `tailscale switch` to your home Tailscale profile. If
-Tailscale is not running, it starts it with a plain `tailscale up`. It
+A small daemon that listens on an ntfy topic. You configure one or more
+targets: a name, a Tailscale profile and a trigger message. When it sees
+a target's trigger, it runs `tailscale switch` to that target's profile.
+If Tailscale is not running, it starts it with a plain `tailscale up`. It
 replies on ntfy with the result.
 
-Replies: `switched to home`, `already on home`, either one followed by
+Replies: `switched to <name>`, `already on <name>`, either one followed by
 `, Tailscale started`, or `failed: <reason>`.
 
 It cannot start Tailscale when it needs a new login or admin approval, or
@@ -27,9 +28,9 @@ The simple way: after you install the binary (see Install), run:
 tailnet-switch init
 ```
 
-It asks for each setting, shows your Tailscale profiles so you can pick
-the home one, and writes `~/.config/tailnet-switch/config.toml` with mode
-600. It does not change a file that already exists. At the end it prints
+It asks for each setting, then for each target. For each target it shows
+your Tailscale profiles so you can pick one. It writes
+`~/.config/tailnet-switch/config.toml` with mode 600. It does not change a file that already exists. At the end it prints
 a `curl` command to test with.
 
 To write the file by hand, create `~/.config/tailnet-switch/config.toml`:
@@ -39,17 +40,29 @@ server = "http://192.168.1.10:8080"
 topic = "a-long-random-topic-name"
 reply_topic = "a-long-random-topic-name-reply"   # optional
 token = "<token>"   # optional, see below
-trigger = "switch home"
-home_account = "you@home.example"
+
+[[target]]
+name = "home"
+account = "you@home.example"
+# trigger = "switch home"   # optional, default "switch <name>"
+
+[[target]]
+name = "work"
+account = "you@work.example"
 ```
 
-`reply_topic` and `token` are optional. All other fields are required.
-Unknown fields are an error.
+You need at least one `[[target]]`. Each one has a `name` and an
+`account` (the Account or ID column of `tailscale switch --list`).
+`trigger` is optional and defaults to `switch <name>`. Two targets cannot
+have the same name or the same trigger. If one email is on two profiles,
+use the profile ID as `account`.
+
+`reply_topic` and `token` are optional. Unknown fields are an error.
 
 Without `reply_topic`, replies go to `topic`. Then your phone sees the
 trigger and the reply on one topic. In that case the trigger must not
-look like a reply (text that starts with `switched to home`,
-`already on home`, or `failed:`).
+look like a reply (text that starts with `switched to `, `already on `,
+or `failed:`).
 
 Set the file mode to 600. The daemon refuses to start if group or
 others can read it:
@@ -73,6 +86,32 @@ If your ntfy server has no login, leave `token` out. The daemon then
 sends no `Authorization` header and logs a warning at start. Anyone who
 can reach ntfy and knows the topic name can then trigger a switch, so
 use a long, random topic name.
+
+The daemon must reach ntfy on every target tailnet, for example over the
+home LAN. If a target uses an exit node or a subnet route that cuts off
+ntfy, the daemon cannot see triggers there, and no trigger can switch it
+back.
+
+### Upgrading from 0.1
+
+Version 0.2 removed `trigger` and `home_account`. An old file does not
+load. Move them into one `[[target]]` block. Before:
+
+```toml
+trigger = "switch home"
+home_account = "you@home.example"
+```
+
+After:
+
+```toml
+[[target]]
+name = "home"
+account = "you@home.example"
+```
+
+If your old trigger was not `switch home`, add it as `trigger` in the
+block.
 
 ## Tailscale setup
 
@@ -103,6 +142,7 @@ Send a trigger message:
 
 ```sh
 curl -H "Authorization: Bearer <token>" -d "switch home" <server>/<topic>
+curl -H "Authorization: Bearer <token>" -d "switch work" <server>/<topic>
 ```
 
 Without a token, leave out the `-H` part.

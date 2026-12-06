@@ -7,6 +7,10 @@ anywhere, I send an ntfy message, and the desktop switches to the home
 tailnet. The desktop reaches ntfy on the homelab NUC through the home LAN,
 so this works while it is on the work tailnet.
 
+Since 0.2, the config has a list of targets, so the same message flow can
+also switch to work (or any other profile). See
+`2026-12-03-multiple-targets-design.md`.
+
 ## Constraints
 
 - Rust. Low, steady RAM and CPU use. No async runtime.
@@ -21,19 +25,22 @@ so this works while it is on the work tailnet.
    `Authorization: Bearer <token>` if a token is set. ntfy sends one JSON
    object per line.
 3. For each line with `"event": "message"`, compare `message` (trimmed)
-   with `trigger`. Exact match only. Other lines and events are ignored.
-4. On a match:
-   - Run `tailscale switch --list`. If the current profile (row marked
-     `*`) has `home_account` as its account or ID, do nothing and reply "already on home".
-   - Else run `tailscale switch <home_account>`.
+   with each target's `trigger`. Exact match only. Other lines and events
+   are ignored.
+4. On a match, with that target's `account`:
+   - Run `tailscale switch --list`. If no profile has `account` as its
+     account or ID, fail. If more than one has it, fail and ask for the
+     profile ID. If the match is the current profile (row marked `*`),
+     do nothing and reply "already on <name>".
+   - Else run `tailscale switch <account>`.
    - Then read `BackendState` from `tailscale status --json` (the exit
      code is ignored if the output parses). `Running`: nothing to do.
      `NeedsLogin` or `NeedsMachineAuth`: fail, because a bare `up` would
      wait for a browser login or admin approval. Any other state: run a
      bare `tailscale up` (no flags, so settings stay unchanged). Kill it
      after 30 s. If `status` fails (tailscaled down), fail.
-5. POST a short result to `<server>/<reply_topic>`: "switched to home",
-   "already on home", either one followed by ", Tailscale started", or
+5. POST a short result to `<server>/<reply_topic>`: "switched to <name>",
+   "already on <name>", either one followed by ", Tailscale started", or
    "failed: <reason>".
 6. If the connection drops, wait and reconnect. Waits double from 1 s up
    to 60 s. Any line received resets the wait to 1 s.
@@ -55,12 +62,23 @@ server = "http://192.168.1.10:8080"
 topic = "a-long-random-topic-name"
 reply_topic = "a-long-random-topic-name-reply"   # optional, default: topic
 token = "tk_..."             # optional; read on topic, write on reply_topic
-trigger = "switch home"
-home_account = "you@home.example"
+
+[[target]]
+name = "home"
+account = "you@home.example"
+# trigger = "switch home"    # optional, default "switch <name>"
+
+[[target]]
+name = "work"
+account = "you@work.example"
 ```
 
+At least one target. Names and triggers must be unique (trimmed). An old
+0.1 file (with `trigger` or `home_account`) fails with a message that
+points to the README.
+
 `reply_topic` is optional. Without it, replies go to `topic`. The daemon
-then also receives its own replies; they never match the trigger, because
+then also receives its own replies; they never match a trigger, because
 `load` rejects a trigger that looks like a reply when the topics are the
 same.
 
@@ -73,9 +91,13 @@ fields are an error.
 
 `tailnet-switch init` asks for each setting on the terminal and writes the
 config file. Defaults: topic `tailnet-switch-<12 random hex chars>`, reply
-topic = topic, no token, trigger `switch home`. It lists profiles from
+topic = topic, no token. Then it asks for targets in a loop: name
+(default `home` for the first), trigger (default `switch <name>`) and
+profile, then "Add another target? [y/N]". It lists profiles from
 `tailscale switch --list` and asks for a number; if that fails, it asks
-for the account as text. A server URL must start with `http://` or
+for the account as text. It saves the email, or the profile ID if that
+email is on more than one profile. It rejects a name or trigger that is
+already used. The `curl` command uses the first target's trigger. A server URL must start with `http://` or
 `https://`. It creates the file with mode 600 and fails if the file
 exists. It then loads the file to check it and prints a `curl` test
 command with the token shown as `<token>`. Any other argument prints
@@ -135,10 +157,10 @@ Take care when you change these. Each one has tests.
    `since_from_event_time`.
 4. **Token in logs**: the `Debug` output of `Config` must hide the token.
    Test: `debug_redacts_token`.
-5. **`home_account` not in the profile list** (typo, logged out): reply
+5. **A target's `account` not in the profile list** (typo, logged out): reply
    `failed: profile <name> not found` and do not run `tailscale switch`.
    Test: `unknown_profile_fails`.
 
 ## Out of scope
 
-Switching back to work. Tray icon. Other triggers.
+Automatic return to a target after some time. Tray icon.
