@@ -57,12 +57,15 @@ pub fn agent() -> ureq::Agent {
     agent_with_body_limit(Duration::from_secs(300))
 }
 
-/// Builds an agent with connect/response timeouts and the given body-read limit.
+/// Builds an agent with connect/response timeouts, the given body-read limit
+/// and no connection pool.
 pub fn agent_with_body_limit(d: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_recv_body(Some(d))
+        // A switch can change routes, so never reuse an old connection.
+        .max_idle_connections(0)
         .build()
         .into()
 }
@@ -139,6 +142,8 @@ pub fn listen_once(
                 let t = &cfg.targets[target];
                 let text = crate::reply::text(&t.name, &sw.switch_to(&t.account));
                 reply(agent, cfg, &text);
+                // The switch may have changed routes: reopen the stream now.
+                return End::Ended;
             }
             Line::Message { id } => {
                 *since = Since::Id(id);
@@ -177,6 +182,11 @@ mod tests {
     fn is_timeout_detects_ureq_recv_body_timeout() {
         let e = ureq::Error::Timeout(ureq::Timeout::RecvBody).into_io();
         assert!(is_timeout(&e));
+    }
+
+    #[test]
+    fn agent_keeps_no_idle_connections() {
+        assert_eq!(agent().config().max_idle_connections(), 0);
     }
 
     #[test]

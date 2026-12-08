@@ -213,7 +213,8 @@ fn trigger_switches_and_replies() {
 }
 
 #[test]
-fn two_triggers_reply_in_order() {
+fn trigger_ends_stream_so_it_reconnects() {
+    // A switch can change routes, so the stream must reopen after a trigger.
     let server = FakeNtfy::start(
         200,
         vec![
@@ -223,25 +224,23 @@ fn two_triggers_reply_in_order() {
         None,
     );
     let cfg = test_config(server.url());
-    let dir = temp_dir("two-triggers");
+    let dir = temp_dir("trigger-ends-stream");
     let log_path = dir.join("log");
     let bin = write_fake_tailscale(WORK_CURRENT_LIST, 0, "", &log_path);
     let sw = Switcher::new(bin);
     let mut since = Since::Start;
 
-    listen_once(&agent(), &cfg, &sw, &mut since, &mut || {});
+    let result = listen_once(&agent(), &cfg, &sw, &mut since, &mut || {});
 
+    assert_eq!(result, End::Ended);
+    assert_eq!(since, Since::Id("m1".to_string()));
     let bodies: Vec<String> = server
         .requests()
         .into_iter()
         .filter(|r| r.method == "POST")
         .filter_map(|r| r.body)
         .collect();
-    assert_eq!(bodies, ["already on work", "switched to home"]);
-    let log = std::fs::read_to_string(&log_path).unwrap();
-    assert!(log.lines().any(|l| l == "switch home@example.net"));
-    assert!(!log.lines().any(|l| l == "switch work@example.com"));
-    assert_eq!(since, Since::Id("m2".to_string()));
+    assert_eq!(bodies, ["already on work"]);
 }
 
 #[test]

@@ -42,6 +42,9 @@ also switch to work (or any other profile). See
 5. POST a short result to `<server>/<reply_topic>`: "switched to <name>",
    "already on <name>", either one followed by ", Tailscale started", or
    "failed: <reason>".
+   Then close the stream and reconnect (wait 1 s), because the switch may
+   have changed the route to ntfy. The HTTP agent keeps no idle
+   connections, for the same reason.
 6. If the connection drops, wait and reconnect. Waits double from 1 s up
    to 60 s. Any line received resets the wait to 1 s.
 7. Each stream has a 5 minute body limit. Then it closes and reconnects.
@@ -161,6 +164,10 @@ Take care when you change these. Each one has tests.
 5. **A target's `account` not in the profile list** (typo, logged out): reply
    `failed: profile <account> not found` and do not run `tailscale switch`.
    Test: `unknown_profile_fails`.
+6. **Route to ntfy changes after a switch** (ntfy reached through the old
+   tailnet): reopen the stream after every trigger, never reuse a pooled
+   connection. Tests: `trigger_ends_stream_so_it_reconnects`,
+   `agent_keeps_no_idle_connections`.
 
 ## Out of scope
 
